@@ -71,6 +71,10 @@ const firebaseConfig = {
   measurementId: 'G-HGE2PMXP7X'
 };
 
+const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
+const auth = getAuth(app);
+const db = getFirestore(app);
+
 const ROSTER_COLLECTION = 'master_roster';
 const COMP_COLLECTION = 'master_competitions';
 const EVENTS_COLLECTION = 'master_events';
@@ -112,22 +116,6 @@ const CLASS_PROGRESSION = {
   'Sr.': 'Gr.',
   'Gr.': 'Gr.'
 };
-
-// Initialize Firebase safely with try/catch fallback so preview always renders
-let firebaseServices = { app: null, auth: null, db: null, ready: false };
-try {
-  const existingApp = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-  const authInst = getAuth(existingApp);
-  const dbInst = getFirestore(existingApp);
-  firebaseServices = {
-    app: existingApp,
-    auth: authInst,
-    db: dbInst,
-    ready: Boolean(firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('REPLACE_'))
-  };
-} catch (err) {
-  console.warn('[wwrest] Firebase init fallback to local storage:', err?.message);
-}
 
 // ============================================================================
 // 1. NORMALIZATION, IDENTITY & PARSER HELPERS
