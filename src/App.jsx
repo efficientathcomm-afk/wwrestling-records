@@ -1440,3 +1440,2477 @@ function evaluateWomensNcaaDualTiebreaker(
   const usWins = bouts.filter((b) => b.result === 'W').length;
   const oppWins = bouts.filter((b) => b.result === 'L').length;
   if (usWins !== oppWins) {
+    const usWon = usWins > oppWins;
+    return {
+      winner: usWon ? 'us' : 'opp',
+      criterionCode: '3.21.a',
+      criterionLabel: 'criterion 3.21.a (Greater number of victories)',
+      detail: `${usWon ? 'Gettysburg' : oppLabel} (${Math.max(usWins, oppWins)}-${Math.min(usWins, oppWins)})`
+    };
+  }
+
+  // 3.21.b: Combined total number of falls, forfeits, defaults and disqualifications
+  const fivePtMethods = new Set(['FALL', 'F', 'PIN', 'DEF', 'INJ', 'FOR', 'M-FOR', 'DQ']);
+  const usFivePt = bouts.filter(
+    (b) => b.result === 'W' && fivePtMethods.has(String(b.method || '').toUpperCase())
+  ).length;
+  const oppFivePt = bouts.filter(
+    (b) => b.result === 'L' && fivePtMethods.has(String(b.method || '').toUpperCase())
+  ).length;
+  if (usFivePt !== oppFivePt) {
+    const usWon = usFivePt > oppFivePt;
+    return {
+      winner: usWon ? 'us' : 'opp',
+      criterionCode: '3.21.b',
+      criterionLabel: 'criterion 3.21.b (Combined falls, forfeits, defaults & DQs)',
+      detail: `${usWon ? 'Gettysburg' : oppLabel} (${Math.max(usFivePt, oppFivePt)}-${Math.min(usFivePt, oppFivePt)})`
+    };
+  }
+
+  // Criteria 3.21.c-g count ONLY decisions and technical falls
+  const pointDecisionMethods = new Set(['DEC', 'MD', 'TF']);
+  let totalUsPts = 0;
+  let totalOppPts = 0;
+  let totalUs5PtMoves = 0;
+  let totalOpp5PtMoves = 0;
+  let totalUs4PtMoves = 0;
+  let totalOpp4PtMoves = 0;
+  let totalUs2PtMoves = 0;
+  let totalOpp2PtMoves = 0;
+  let totalUs1PtMoves = 0;
+  let totalOpp1PtMoves = 0;
+  let dualFirst2PtSide = null;
+
+  for (const b of bouts) {
+    const m = String(b.method || '').toUpperCase();
+    const isDecOrTf = pointDecisionMethods.has(m);
+
+    if (isDecOrTf && b.winnerScore != null && b.loserScore != null) {
+      if (b.result === 'W') {
+        totalUsPts += Number(b.winnerScore) || 0;
+        totalOppPts += Number(b.loserScore) || 0;
+      } else {
+        totalOppPts += Number(b.winnerScore) || 0;
+        totalUsPts += Number(b.loserScore) || 0;
+      }
+    }
+
+    let boutUs2Pt = isDecOrTf ? Number(b.td || 0) * 2 : 0;
+    let loggedUs2Pt = 0;
+    const periods = Array.isArray(b.periodLog) ? b.periodLog : [];
+
+    for (const p of periods) {
+      for (const tok of p.us || []) {
+        if (/^(Td\d+|T2|N4|N5|F4|F5)$/i.test(tok) && !dualFirst2PtSide) {
+          dualFirst2PtSide = 'us';
+        }
+        if (isDecOrTf) {
+          if (/^(N5|F5)$/i.test(tok)) totalUs5PtMoves += 5;
+          else if (/^(N4|F4)$/i.test(tok)) totalUs4PtMoves += 4;
+          else if (/^(Td\d+|T2)$/i.test(tok)) loggedUs2Pt += 2;
+          else if (/^(R1|E1|SO1|St1|P1)$/i.test(tok)) totalUs1PtMoves += 1;
+        }
+      }
+      for (const tok of p.opp || []) {
+        if (/^(Td\d+|T2|N4|N5|F4|F5)$/i.test(tok) && !dualFirst2PtSide) {
+          dualFirst2PtSide = 'opp';
+        }
+        if (isDecOrTf) {
+          if (/^(N5|F5)$/i.test(tok)) totalOpp5PtMoves += 5;
+          else if (/^(N4|F4)$/i.test(tok)) totalOpp4PtMoves += 4;
+          else if (/^(Td\d+|T2)$/i.test(tok)) totalOpp2PtMoves += 2;
+          else if (/^(R1|E1|SO1|St1|P1)$/i.test(tok)) totalOpp1PtMoves += 1;
+        }
+      }
+    }
+
+    if (isDecOrTf) {
+      if (loggedUs2Pt > boutUs2Pt) boutUs2Pt = loggedUs2Pt;
+      totalUs2PtMoves += boutUs2Pt;
+    }
+  }
+
+  // 3.21.c: Total match points scored only from decisions and technical falls
+  if (totalUsPts !== totalOppPts) {
+    const usWon = totalUsPts > totalOppPts;
+    return {
+      winner: usWon ? 'us' : 'opp',
+      criterionCode: '3.21.c',
+      criterionLabel: 'criterion 3.21.c (Total match points from Dec & TF)',
+      detail: `${usWon ? 'Gettysburg' : oppLabel} (${Math.max(totalUsPts, totalOppPts)}-${Math.min(totalUsPts, totalOppPts)})`
+    };
+  }
+
+  // 3.21.d: Total points scored only from 5-point moves in decisions and technical falls
+  if (totalUs5PtMoves !== totalOpp5PtMoves) {
+    const usWon = totalUs5PtMoves > totalOpp5PtMoves;
+    return {
+      winner: usWon ? 'us' : 'opp',
+      criterionCode: '3.21.d',
+      criterionLabel: 'criterion 3.21.d (Total points from 5-pt moves in Dec & TF)',
+      detail: `${usWon ? 'Gettysburg' : oppLabel} (${Math.max(totalUs5PtMoves, totalOpp5PtMoves)}-${Math.min(totalUs5PtMoves, totalOpp5PtMoves)})`
+    };
+  }
+
+  // 3.21.e: Total points scored only from 4-point moves in decisions and technical falls
+  if (totalUs4PtMoves !== totalOpp4PtMoves) {
+    const usWon = totalUs4PtMoves > totalOpp4PtMoves;
+    return {
+      winner: usWon ? 'us' : 'opp',
+      criterionCode: '3.21.e',
+      criterionLabel: 'criterion 3.21.e (Total points from 4-pt moves in Dec & TF)',
+      detail: `${usWon ? 'Gettysburg' : oppLabel} (${Math.max(totalUs4PtMoves, totalOpp4PtMoves)}-${Math.min(totalUs4PtMoves, totalOpp4PtMoves)})`
+    };
+  }
+
+  // 3.21.f: Total points from 2-point moves in decisions and technical falls
+  if (totalUs2PtMoves !== totalOpp2PtMoves) {
+    const usWon = totalUs2PtMoves > totalOpp2PtMoves;
+    return {
+      winner: usWon ? 'us' : 'opp',
+      criterionCode: '3.21.f',
+      criterionLabel: 'criterion 3.21.f (Total points from 2-pt moves in Dec & TF)',
+      detail: `${usWon ? 'Gettysburg' : oppLabel} (${Math.max(totalUs2PtMoves, totalOpp2PtMoves)}-${Math.min(totalUs2PtMoves, totalOpp2PtMoves)})`
+    };
+  }
+
+  // 3.21.g: Total points from 1-point moves in decisions and technical falls
+  if (totalUs1PtMoves !== totalOpp1PtMoves) {
+    const usWon = totalUs1PtMoves > totalOpp1PtMoves;
+    return {
+      winner: usWon ? 'us' : 'opp',
+      criterionCode: '3.21.g',
+      criterionLabel: 'criterion 3.21.g (Total points from 1-pt moves in Dec & TF)',
+      detail: `${usWon ? 'Gettysburg' : oppLabel} (${Math.max(totalUs1PtMoves, totalOpp1PtMoves)}-${Math.min(totalUs1PtMoves, totalOpp1PtMoves)})`
+    };
+  }
+
+  // 3.21.h: Least number of unsportsmanlike conduct calls
+  const usUnsportsmanlike = Number(dedUs || 0);
+  const oppUnsportsmanlike = Number(dedOpp || 0);
+  if (usUnsportsmanlike !== oppUnsportsmanlike) {
+    const usWon = usUnsportsmanlike < oppUnsportsmanlike;
+    return {
+      winner: usWon ? 'us' : 'opp',
+      criterionCode: '3.21.h',
+      criterionLabel: 'criterion 3.21.h (Least unsportsmanlike conduct calls)',
+      detail: `${usWon ? 'Gettysburg' : oppLabel} (${Math.min(usUnsportsmanlike, oppUnsportsmanlike)}-${Math.max(usUnsportsmanlike, oppUnsportsmanlike)})`
+    };
+  }
+
+  // 3.21.i: First move scoring two or more points in the dual meet
+  const usWonFirst2Pt = dualFirst2PtSide !== 'opp';
+  return {
+    winner: usWonFirst2Pt ? 'us' : 'opp',
+    criterionCode: '3.21.i',
+    criterionLabel: 'criterion 3.21.i (First move scoring 2+ points in the dual meet)',
+    detail: usWonFirst2Pt ? 'Gettysburg' : oppLabel
+  };
+}
+
+function parsePlainTextDualBoxScore(rawText, { allRoster = [], opponentNameHint = '' }) {
+  const lines = String(rawText || '')
+    .replace(/\r/g, '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (!lines.length) {
+    return { error: 'Pasted Dual Box Score text is empty.' };
+  }
+
+  const parsedBouts = [];
+  let totalUs = 0;
+  let totalOpp = 0;
+  let detectedOppCode = 'OPP';
+
+  const isGettysburgSide = (name, code) => {
+    const c = String(code || '').trim().toLowerCase();
+    if (c === 'gc' || c === 'gett' || c === 'gettysburg') return true;
+    if (c && c !== 'opp') return false;
+    const id = resolveAthleteIdentity(name, allRoster);
+    return id.matchType === 'exact';
+  };
+
+  const wtLineRegex = new RegExp(`^(\\*?)${WEIGHT_REGEX_STR}\\s*[:\\-–\\.]?\\s+(.+)$`);
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].replace(/(?:\t|\s{2,})\d+\s+\d+\s*$/, '').trim();
+
+    const wtMatch = line.match(wtLineRegex);
+    if (!wtMatch) continue;
+
+    const isExhibition = wtMatch[1] === '*';
+    const weight = line.replace(/^\*?/, '').match(/^\d+/)[0];
+    const rest = wtMatch[2].trim();
+
+    const forSoloMatch = rest.match(
+      /^(.+?)(?:\s*\(([^()]+)\))?\s+(?:wins?\s+by\s+forfeit|won\s+by\s+forfeit|forfeit)$/i
+    );
+    if (forSoloMatch) {
+      const wName = forSoloMatch[1].trim();
+      const wCode = (forSoloMatch[2] || '').trim();
+      const usWon = isGettysburgSide(wName, wCode);
+      const ourRaw = usWon ? wName : 'Forfeit';
+      const oppRaw = usWon ? 'Forfeit' : wName;
+      if (!usWon && wCode && wCode.toUpperCase() !== 'GC') {
+        detectedOppCode = wCode.toUpperCase();
+      }
+      const identity = resolveAthleteIdentity(ourRaw, allRoster);
+      const canonicalName = identity.athlete?.name || ourRaw;
+      const athleteId = identity.athlete?.id || slugifyId('wrestler', canonicalName);
+      const pts = isExhibition ? 0 : 5;
+      if (!isExhibition) {
+        if (usWon) totalUs += pts;
+        else totalOpp += pts;
+      }
+      parsedBouts.push({
+        boutOrder: parsedBouts.length + 1,
+        weight,
+        isExhibition,
+        round: isExhibition ? 'Extra Match (Exh.)' : 'Dual',
+        roundOrder: parsedBouts.length + 1,
+        athleteId,
+        wrestlerName: canonicalName,
+        rawWrestlerName: ourRaw,
+        identityStatus: identity.matchType,
+        opponentName: oppRaw,
+        opponentSchool: detectedOppCode,
+        result: usWon ? 'W' : 'L',
+        method: 'FOR',
+        scoreDetail: 'FOR',
+        winnerScore: null,
+        loserScore: null,
+        durationSec: null,
+        teamPtsFor: usWon ? pts : 0,
+        teamPtsAgainst: usWon ? 0 : pts,
+        td: 0,
+        rv: 0,
+        esc: 0,
+        nf: 0,
+        periodLog: []
+      });
+      continue;
+    }
+
+    const verbRegex =
+      /^(.+?)(?:\s*\(([^()]+)\))?\s+(pinned|fall|tech\.?\s*fall|tf|maj\.?\s*dec\.?|major\s+decision|md|dec\.?|decision|def\.?|over|inj\.?\s*def\.?|medical\s+forfeit|m\.?\s*for\.?|forfeit|for\.?|dq)\s+(.+?)(?:\s*\(([^()]+)\))?(?:(?:\s*[,;\-–]\s*|\s+\()([^()]+)\)?)?$/i;
+    const m = rest.match(verbRegex);
+    if (!m) continue;
+
+    const winName = m[1].trim();
+    const winCode = (m[2] || '').trim();
+    const rawVerb = m[3].trim().toLowerCase();
+    const loseName = m[4].trim();
+    const loseCode = (m[5] || '').trim();
+    const tailDetail = (m[6] || '').trim();
+
+    let method = 'DEC';
+    if (rawVerb.startsWith('pin') || rawVerb === 'fall') method = 'FALL';
+    else if (rawVerb.startsWith('tech') || rawVerb === 'tf') method = 'TF';
+    else if (rawVerb.startsWith('maj') || rawVerb === 'md') method = 'MD';
+    else if (rawVerb.startsWith('inj')) method = 'INJ';
+    else if (rawVerb.startsWith('m.') || rawVerb.startsWith('medical')) method = 'M-FOR';
+    else if (rawVerb.startsWith('for')) method = 'FOR';
+    else if (rawVerb === 'dq') method = 'DQ';
+    else if (rawVerb === 'over' || rawVerb.startsWith('def')) {
+      const parsedTail = parseTrackSummaryOutcomeParen(tailDetail);
+      method = parsedTail.method;
+    }
+
+    const timeMatch = tailDetail.match(/(\d{1,2}:\d{2})/);
+    const timeStr = timeMatch ? timeMatch[1] : '';
+    const durationSec = timeStr ? parseTimeToSec(timeStr) : null;
+    const scoreMatch = tailDetail.match(/(\d+\s*-\s*\d+)/);
+    const scorePart = scoreMatch ? scoreMatch[1].replace(/\s+/g, '') : '';
+    const [wPts, lPts] = scorePart ? scorePart.split('-').map(Number) : [null, null];
+    const otMatch = tailDetail.match(/\b(SV-\d+|SV|TB-\d+|TB|UTB|CRIT)\b/i);
+    const otSuffix = otMatch ? ` ${otMatch[1].toUpperCase()}` : '';
+
+    let scoreDetail = method;
+    if (method === 'FALL') scoreDetail = timeStr ? `FALL ${timeStr}` : 'FALL';
+    else if (method === 'TF') {
+      const lbl = [scorePart, timeStr].filter(Boolean).join(' ');
+      scoreDetail = lbl ? `TF ${lbl}` : 'TF';
+    } else if (method === 'MD') scoreDetail = scorePart ? `MD ${scorePart}` : 'MD';
+    else if (method === 'DEC') scoreDetail = scorePart ? `DEC ${scorePart}${otSuffix}` : `DEC${otSuffix}`;
+    else if (method === 'FOR') scoreDetail = 'FOR';
+    else if (method === 'M-FOR') scoreDetail = 'M FOR';
+    else if (method === 'INJ') scoreDetail = timeStr ? `INJ ${timeStr}` : 'INJ';
+
+    const winIsUs = isGettysburgSide(winName, winCode);
+    const loseIsUs = isGettysburgSide(loseName, loseCode);
+    const usWon = winIsUs || !loseIsUs;
+
+    const ourRaw = usWon ? winName : loseName;
+    const oppRaw = usWon ? loseName : winName;
+    const rawOppCode = usWon ? loseCode : winCode;
+    if (rawOppCode && rawOppCode.toUpperCase() !== 'GC' && rawOppCode.toUpperCase() !== 'GETT') {
+      detectedOppCode = rawOppCode.toUpperCase();
+    } else if (opponentNameHint && detectedOppCode === 'OPP') {
+      const cleanHint = opponentNameHint.replace(/^(vs\.?|at|@)\s+/i, '').trim();
+      if (cleanHint) detectedOppCode = cleanHint.slice(0, 4).toUpperCase();
+    }
+
+    const identity = resolveAthleteIdentity(ourRaw, allRoster);
+    const canonicalName = identity.athlete?.name || ourRaw;
+    const athleteId = identity.athlete?.id || slugifyId('wrestler', canonicalName);
+    const { winPts, losePts } = isExhibition
+      ? { winPts: 0, losePts: 0 }
+      : getWomensDualClassificationPoints(method, lPts);
+
+    const ptsFor = usWon ? winPts : losePts;
+    const ptsAgainst = usWon ? losePts : winPts;
+
+    if (!isExhibition) {
+      totalUs += ptsFor;
+      totalOpp += ptsAgainst;
+    }
+
+    parsedBouts.push({
+      boutOrder: parsedBouts.length + 1,
+      weight,
+      isExhibition,
+      round: isExhibition ? 'Extra Match (Exh.)' : 'Dual',
+      roundOrder: parsedBouts.length + 1,
+      athleteId,
+      wrestlerName: canonicalName,
+      rawWrestlerName: ourRaw,
+      identityStatus: identity.matchType,
+      opponentName: oppRaw,
+      opponentSchool: detectedOppCode,
+      result: usWon ? 'W' : 'L',
+      method,
+      scoreDetail,
+      winnerScore: wPts,
+      loserScore: lPts,
+      durationSec,
+      teamPtsFor: ptsFor,
+      teamPtsAgainst: ptsAgainst,
+      td: 0,
+      rv: 0,
+      esc: 0,
+      nf: 0,
+      periodLog: []
+    });
+  }
+
+  if (!parsedBouts.length) {
+    return {
+      error:
+        'Could not parse any women\'s dual bouts. Paste either a TrackWrestling Print Score Sheet OR box score lines (e.g., "103: Callie Hess (GC) tech. fall Opponent (OPP), 10-0 (2:15)").'
+    };
+  }
+
+  return {
+    bouts: parsedBouts,
+    standardCount: parsedBouts.filter((b) => !b.isExhibition).length,
+    exhibitionCount: parsedBouts.filter((b) => b.isExhibition).length,
+    teamScoreUs: totalUs,
+    teamScoreOpp: totalOpp,
+    teamDeductionUs: 0,
+    teamDeductionOpp: 0,
+    teamDeductionNote: '',
+    opponentCode: detectedOppCode
+  };
+}
+
+// ============================================================================
+// 2C. TRACKWRESTLING TOURNAMENT PRINT SCORE SHEET ENRICHMENT PARSER
+// ============================================================================
+function extractDualColumnTelemetry(lines) {
+  const top = { td: 0, rv: 0, esc: 0, nf: 0 };
+  const bot = { td: 0, rv: 0, esc: 0, nf: 0 };
+
+  for (const rawLine of lines) {
+    if (!rawLine || !rawLine.trim()) continue;
+    const segments = rawLine.split(/\t+|\s{2,}/);
+    const hasLeadingIndent = /^\s+/.test(rawLine);
+
+    segments.forEach((seg, idx) => {
+      const target =
+        segments.length === 1
+          ? hasLeadingIndent
+            ? bot
+            : top
+          : idx % 2 === 0 && !hasLeadingIndent
+          ? top
+          : bot;
+
+      const tokens = seg.trim().split(/\s+/);
+      for (const tok of tokens) {
+        if (/^(Td\d+|T2)$/i.test(tok)) target.td++;
+        else if (/^R\d+$/i.test(tok)) target.rv++;
+        else if (/^(E\d+|SO\d+|St\d+)$/i.test(tok)) target.esc++;
+        else if (/^(N\d+|F4|F5)$/i.test(tok)) target.nf++;
+      }
+    });
+  }
+
+  return { top, bot };
+}
+
+function parseTrackTournamentScoreSheet(rawText, { allRoster = [], existingEventBouts = [] }) {
+  const rawLines = String(rawText || '')
+    .replace(/\r/g, '')
+    .split('\n');
+
+  const wtHeaderRegex = new RegExp(`^${WEIGHT_REGEX_STR}$`);
+  const weightHeaders = [];
+  rawLines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (wtHeaderRegex.test(trimmed)) {
+      weightHeaders.push({ lineIdx: idx, weight: trimmed });
+    }
+  });
+
+  if (!weightHeaders.length) {
+    return {
+      error:
+        'Could not find any women\'s weight class headers (103–207) in the pasted TrackWrestling Tournament Print Score Sheet.'
+    };
+  }
+
+  const parsedEntries = [];
+
+  weightHeaders.forEach((wh, bIdx) => {
+    const startIdx = wh.lineIdx + 1;
+    const endIdx =
+      bIdx + 1 < weightHeaders.length ? weightHeaders[bIdx + 1].lineIdx : rawLines.length;
+    const blockLines = rawLines.slice(startIdx, endIdx);
+
+    let cursor = blockLines.length - 1;
+    while (cursor >= 0 && !blockLines[cursor].trim()) cursor--;
+    const resultRaw = cursor >= 0 ? blockLines[cursor].trim() : '';
+    const bodyLines = blockLines.slice(0, Math.max(0, cursor));
+
+    if (/^bye$/i.test(resultRaw) || /^nc$/i.test(resultRaw)) {
+      return;
+    }
+
+    const nonEmpty = bodyLines.map((l) => l.trim()).filter(Boolean);
+    if (nonEmpty.length < 2) return;
+
+    const topName = nonEmpty[0];
+    const botName = nonEmpty[1];
+    const scoringLines = bodyLines.slice(2);
+
+    const topId = resolveAthleteIdentity(topName, allRoster);
+    const botId = resolveAthleteIdentity(botName, allRoster);
+
+    const topNorm = normalizePersonKey(topName);
+    const botNorm = normalizePersonKey(botName);
+    const inEventTop =
+      Boolean(topId.athlete) ||
+      existingEventBouts.some((b) => normalizePersonKey(b.wrestlerName) === topNorm);
+    const inEventBot =
+      Boolean(botId.athlete) ||
+      existingEventBouts.some((b) => normalizePersonKey(b.wrestlerName) === botNorm);
+
+    if (!inEventTop && !inEventBot) return;
+
+    const parsedRes = parseTrackDualResultLine(resultRaw);
+    const colTelemetry = extractDualColumnTelemetry(scoringLines);
+    const flatTelemetry = extractScoringTelemetry(scoringLines);
+
+    const pushSideEntry = (side) => {
+      const isTop = side === 'top';
+      const ourRawName = isTop ? topName : botName;
+      const oppRawName = isTop ? botName : topName;
+      const identity = isTop ? topId : botId;
+      const canonicalName = identity.athlete?.name || ourRawName;
+      const athleteId = identity.athlete?.id || slugifyId('wrestler', canonicalName);
+
+      const defaultOutcome = isTop ? 'W' : 'L';
+      const sideStats = isTop ? colTelemetry.top : colTelemetry.bot;
+      const totalActions = sideStats.td + sideStats.rv + sideStats.esc + sideStats.nf;
+
+      parsedEntries.push({
+        entryIndex: parsedEntries.length,
+        weight: wh.weight,
+        athleteId,
+        wrestlerName: canonicalName,
+        rawWrestlerName: ourRawName,
+        opponentName: oppRawName,
+        result: defaultOutcome,
+        method: parsedRes.method,
+        scoreDetail: parsedRes.scoreDetail,
+        durationSec: parsedRes.durationSec,
+        td: totalActions > 0 ? sideStats.td : defaultOutcome === 'W' ? flatTelemetry.td : 0,
+        rv: totalActions > 0 ? sideStats.rv : defaultOutcome === 'W' ? flatTelemetry.rv : 0,
+        esc: totalActions > 0 ? sideStats.esc : defaultOutcome === 'W' ? flatTelemetry.esc : 0,
+        nf: totalActions > 0 ? sideStats.nf : defaultOutcome === 'W' ? flatTelemetry.nf : 0
+      });
+    };
+
+    if (inEventTop) pushSideEntry('top');
+    if (inEventBot) pushSideEntry('bot');
+  });
+
+  const usedBoutIds = new Set();
+  const matchedPairs = parsedEntries.map((entry) => ({
+    ...entry,
+    matchedBout: null,
+    matchConfidence: 'unmatched'
+  }));
+
+  function tryMatchPass(relaxedOutcome, allowLooseName) {
+    matchedPairs.forEach((pair) => {
+      if (pair.matchedBout) return;
+      const oppNorm = normalizePersonKey(pair.opponentName);
+      const oppParts = oppNorm.split(' ');
+      const oppFirstInit = oppParts[0]?.[0] || '';
+      const oppLast = oppParts[oppParts.length - 1] || '';
+
+      const isPairPin = /^(FALL|F|PIN)$/i.test(String(pair.method || ''));
+
+      const candidate = existingEventBouts.find((b) => {
+        if (usedBoutIds.has(b.id)) return false;
+        if (String(b.weight) !== String(pair.weight)) return false;
+        if (
+          b.athleteId !== pair.athleteId &&
+          normalizePersonKey(b.wrestlerName) !== normalizePersonKey(pair.wrestlerName)
+        ) {
+          return false;
+        }
+        if (!relaxedOutcome && b.result !== pair.result) return false;
+
+        const isBoutPin =
+          /^(FALL|F|PIN)$/i.test(String(b.method || '')) ||
+          /^(FALL|F|PIN)\b/i.test(String(b.scoreDetail || ''));
+
+        if (relaxedOutcome && !isPairPin && b.method !== pair.method && pair.method !== 'DEC') {
+          return false;
+        }
+        if (relaxedOutcome && isPairPin && !isBoutPin && !allowLooseName) {
+          return false;
+        }
+
+        const bOppNorm = normalizePersonKey(b.opponentName);
+        const bParts = bOppNorm.split(' ');
+        const bFirstInit = bParts[0]?.[0] || '';
+        const bLast = bParts[bParts.length - 1] || '';
+
+        const nameMatches =
+          bOppNorm === oppNorm ||
+          levenshtein(bOppNorm, oppNorm) <= 3 ||
+          Boolean(
+            oppLast &&
+              bLast === oppLast &&
+              (!allowLooseName ? oppFirstInit === bFirstInit : true)
+          );
+
+        if (nameMatches) return true;
+
+        if (
+          isPairPin &&
+          isBoutPin &&
+          pair.durationSec != null &&
+          b.durationSec != null &&
+          Math.abs(Number(pair.durationSec) - Number(b.durationSec)) <= 5
+        ) {
+          return true;
+        }
+
+        return false;
+      });
+
+      if (candidate) {
+        usedBoutIds.add(candidate.id);
+        pair.matchedBout = candidate;
+        pair.result = candidate.result;
+        pair.matchConfidence = relaxedOutcome ? 'relaxed' : 'exact';
+      }
+    });
+  }
+
+  tryMatchPass(false, false);
+  tryMatchPass(true, false);
+  tryMatchPass(true, true);
+
+  return {
+    gettysburgEntries: matchedPairs,
+    matchedCount: matchedPairs.filter((m) => m.matchedBout).length,
+    unmatchedCount: matchedPairs.filter((m) => !m.matchedBout).length
+  };
+}
+
+// ============================================================================
+// 3. MAIN WOMEN'S WRESTLING COMMAND CENTER APP (PLUM BURGUNDY #4c0519 / #fb7185)
+// ============================================================================
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [cloudStatus, setCloudStatus] = useState('syncing');
+  const [cloudSourceDetail, setCloudSourceDetail] = useState('Connecting to wwrest-records...');
+  const [loading, setLoading] = useState(false);
+
+  const [seasons, setSeasons] = useState(() => readLocalJson(LS_KEYS.seasons, DEFAULT_SEASONS));
+  const [roster, setRoster] = useState(() => readLocalJson(LS_KEYS.roster, []));
+  const [competitions, setCompetitions] = useState(() => readLocalJson(LS_KEYS.comps, []));
+  const [eventSeries, setEventSeries] = useState(() => readLocalJson(LS_KEYS.events, []));
+  const [bouts, setBouts] = useState(() => readLocalJson(LS_KEYS.bouts, []));
+
+  // Navigation: 'home' | 'master' | 'ingest' | 'boxscores' | 'stats' | 'records'
+  const [activePillar, setActivePillar] = useState('home');
+  const [masterSection, setMasterSection] = useState('roster');
+  const [selectedSeason, setSelectedSeason] = useState(DEFAULT_SEASON);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [inspectedAthlete, setInspectedAthlete] = useState(null);
+  const [statusBanner, setStatusBanner] = useState('');
+
+  async function fetchFromFirebase() {
+    setLoading(true);
+    setCloudStatus('syncing');
+    try {
+      await signInAnonymously(auth).catch(() => {});
+
+      const [seasonSnap, rosterSnap, compSnap, eventsSnap, boutsSnap] = await Promise.all([
+        getDocs(collection(db, SEASONS_COLLECTION)),
+        getDocs(collection(db, ROSTER_COLLECTION)),
+        getDocs(collection(db, COMP_COLLECTION)),
+        getDocs(collection(db, EVENTS_COLLECTION)),
+        getDocs(collection(db, BOUTS_COLLECTION))
+      ]);
+
+      let loadedSeasons = seasonSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (!loadedSeasons.length) {
+        loadedSeasons = DEFAULT_SEASONS;
+        const batch = writeBatch(db);
+        DEFAULT_SEASONS.forEach((s) => {
+          batch.set(doc(db, SEASONS_COLLECTION, s.seasonId), s, { merge: true });
+        });
+        await batch.commit();
+      } else {
+        loadedSeasons.sort((a, b) => (b.seasonId || '').localeCompare(a.seasonId || ''));
+      }
+
+      const loadedRoster = rosterSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const loadedComps = compSnap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort(compareEventsChronological);
+      const loadedEvents = eventsSnap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+      const loadedBouts = boutsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+      setSeasons(loadedSeasons);
+      setRoster(loadedRoster);
+      setCompetitions(loadedComps);
+      setEventSeries(loadedEvents);
+      setBouts(loadedBouts);
+      setCloudStatus('synced');
+      setCloudSourceDetail(
+        `Connected to wwrest-records (${loadedRoster.length} athletes, ${loadedComps.length} events, ${loadedBouts.length} bouts)`
+      );
+
+      localStorage.setItem(LS_KEYS.seasons, JSON.stringify(loadedSeasons));
+      localStorage.setItem(LS_KEYS.roster, JSON.stringify(loadedRoster));
+      localStorage.setItem(LS_KEYS.comps, JSON.stringify(loadedComps));
+      localStorage.setItem(LS_KEYS.events, JSON.stringify(loadedEvents));
+      localStorage.setItem(LS_KEYS.bouts, JSON.stringify(loadedBouts));
+    } catch (err) {
+      console.error('[wwrest] Firebase sync error:', err);
+      setCloudStatus('error');
+      setCloudSourceDetail(err?.message || 'Firestore sync failed');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => setUser(u || null));
+    fetchFromFirebase();
+    return () => unsub();
+  }, []);
+
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearch.trim().toLowerCase();
+    if (!q) return [];
+    return roster
+      .filter(
+        (a) =>
+          String(a.name || '').toLowerCase().includes(q) ||
+          String(a.weight || '').includes(q) ||
+          String(a.hometown || '').toLowerCase().includes(q) ||
+          String(a.major || '').toLowerCase().includes(q) ||
+          (a.aliases || []).some((al) => String(al).toLowerCase().includes(q))
+      )
+      .slice(0, 8);
+  }, [roster, globalSearch]);
+
+  const seasonRoster = useMemo(() => {
+    return roster
+      .filter((w) => Array.isArray(w.seasons) && w.seasons.includes(selectedSeason))
+      .map((w) => {
+        const snap = w.seasonMeta?.[selectedSeason];
+        return {
+          ...w,
+          displayWeight: snap?.weight || w.weight || '103',
+          displayClassYear: snap?.classYear || w.classYear || ''
+        };
+      })
+      .sort(
+        (a, b) =>
+          Number(a.displayWeight || 999) - Number(b.displayWeight || 999) ||
+          String(a.lastName || a.name || '').localeCompare(String(b.lastName || b.name || ''))
+      );
+  }, [roster, selectedSeason]);
+
+  const seasonComps = useMemo(() => {
+    return competitions
+      .filter((c) => c.seasonId === selectedSeason)
+      .sort(compareEventsChronological);
+  }, [competitions, selectedSeason]);
+
+  const seasonBouts = useMemo(
+    () => bouts.filter((b) => b.seasonId === selectedSeason),
+    [bouts, selectedSeason]
+  );
+
+  const dualStats = useMemo(() => {
+    const duals = seasonComps.filter((c) => c.eventType === 'dual');
+    let w = 0;
+    let l = 0;
+    let ccW = 0;
+    let ccL = 0;
+    for (const d of duals) {
+      if (d.teamScoreUs != null && d.teamScoreOpp != null && d.teamScoreUs !== '' && d.teamScoreOpp !== '') {
+        const isWin = Number(d.teamScoreUs) > Number(d.teamScoreOpp);
+        if (isWin) {
+          w++;
+          if (d.isConference) ccW++;
+        } else {
+          l++;
+          if (d.isConference) ccL++;
+        }
+      }
+    }
+    return { totalDuals: duals.length, w, l, ccW, ccL };
+  }, [seasonComps]);
+
+  // --- Roster Mutations ---
+  async function persistRosterItem(item) {
+    const id = item.id || slugifyId('wrestler', item.name);
+    const { firstName, lastName } = splitFirstLastName(item.name);
+    const seasonMeta = {
+      ...(item.seasonMeta || {}),
+      [selectedSeason]: {
+        weight: item.weight || '103',
+        classYear: item.classYear || ''
+      }
+    };
+    const payload = {
+      classYear: '',
+      weight: '103',
+      height: '',
+      hometown: '',
+      highSchool: '',
+      major: '',
+      pronunciation: '',
+      ...item,
+      id,
+      firstName,
+      lastName,
+      seasonMeta,
+      aliases: Array.from(new Set([...(item.aliases || []), ...generateAliases(item.name)]))
+    };
+    const next = [...roster.filter((r) => r.id !== id), payload];
+    setRoster(next);
+    localStorage.setItem(LS_KEYS.roster, JSON.stringify(next));
+    try {
+      await setDoc(doc(db, ROSTER_COLLECTION, id), payload, { merge: true });
+      setCloudStatus('synced');
+      setStatusBanner(`Saved ${payload.name} to ${ROSTER_COLLECTION}.`);
+    } catch (err) {
+      console.error('[wwrest] Roster write error:', err);
+      setCloudStatus('error');
+      setStatusBanner(`Error saving ${payload.name}: ${err?.message}`);
+    }
+  }
+
+  async function commitParsedRosterRows(rowsToCommit) {
+    if (!rowsToCommit.length) return;
+    const map = new Map(roster.map((r) => [r.id, r]));
+    const batch = writeBatch(db);
+
+    for (const row of rowsToCommit) {
+      const targetId = row.linkToAthleteId || slugifyId('wrestler', row.name);
+      const prev = map.get(targetId) || {};
+      const canonicalName = prev.name || row.name;
+      const { firstName, lastName } = splitFirstLastName(canonicalName);
+      const seasonsSet = new Set([...(prev.seasons || []), selectedSeason]);
+      const updatedSeasonMeta = {
+        ...(prev.seasonMeta || {}),
+        [selectedSeason]: {
+          weight: row.weight || prev.weight || '103',
+          classYear: row.classYear || prev.classYear || ''
+        }
+      };
+
+      const updated = {
+        ...prev,
+        id: targetId,
+        name: canonicalName,
+        firstName: prev.firstName || firstName,
+        lastName: prev.lastName || lastName,
+        classYear: row.classYear || prev.classYear || '',
+        weight: row.weight || prev.weight || '103',
+        height: row.height || prev.height || '',
+        hometown: row.hometown || prev.hometown || '',
+        highSchool: row.highSchool || prev.highSchool || '',
+        major: row.major || prev.major || '',
+        pronunciation: row.pronunciation || prev.pronunciation || '',
+        seasons: Array.from(seasonsSet),
+        seasonMeta: updatedSeasonMeta,
+        aliases: Array.from(
+          new Set([
+            ...(prev.aliases || []),
+            ...generateAliases(canonicalName),
+            ...generateAliases(row.name)
+          ])
+        )
+      };
+
+      map.set(targetId, updated);
+      batch.set(doc(db, ROSTER_COLLECTION, targetId), updated, { merge: true });
+    }
+
+    const nextRoster = Array.from(map.values());
+    setRoster(nextRoster);
+    localStorage.setItem(LS_KEYS.roster, JSON.stringify(nextRoster));
+
+    try {
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(`Saved ${rowsToCommit.length} roster entries into ${selectedSeason}.`);
+    } catch (err) {
+      console.error('[wwrest] Bulk roster write error:', err);
+      setCloudStatus('error');
+      setStatusBanner(`Bulk import error: ${err?.message}`);
+    }
+  }
+
+  async function carryOverReturningWrestlers(selectedIds, bumpClassYear = true) {
+    if (!selectedIds.length) return;
+    const map = new Map(roster.map((r) => [r.id, r]));
+    const batch = writeBatch(db);
+
+    for (const id of selectedIds) {
+      const prev = map.get(id);
+      if (!prev) continue;
+      const nextClass = bumpClassYear
+        ? CLASS_PROGRESSION[prev.classYear] || prev.classYear || ''
+        : prev.classYear || '';
+      const updated = {
+        ...prev,
+        classYear: nextClass,
+        seasons: Array.from(new Set([...(prev.seasons || []), selectedSeason])),
+        seasonMeta: {
+          ...(prev.seasonMeta || {}),
+          [selectedSeason]: {
+            weight: prev.weight || '103',
+            classYear: nextClass
+          }
+        }
+      };
+      map.set(id, updated);
+      batch.set(doc(db, ROSTER_COLLECTION, id), updated, { merge: true });
+    }
+
+    const nextRoster = Array.from(map.values());
+    setRoster(nextRoster);
+    localStorage.setItem(LS_KEYS.roster, JSON.stringify(nextRoster));
+
+    try {
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(`Carried over ${selectedIds.length} returning wrestlers to ${selectedSeason}.`);
+    } catch (err) {
+      console.error('[wwrest] Carry-over write error:', err);
+      setCloudStatus('error');
+    }
+  }
+
+  async function mergeDuplicateAthletes(primaryId, duplicateId) {
+    if (!primaryId || !duplicateId || primaryId === duplicateId) return;
+    const primary = roster.find((a) => a.id === primaryId);
+    const dup = roster.find((a) => a.id === duplicateId);
+    if (!primary || !dup) return;
+
+    const { firstName, lastName } = splitFirstLastName(primary.name);
+    const merged = {
+      ...primary,
+      firstName: primary.firstName || firstName,
+      lastName: primary.lastName || lastName,
+      height: primary.height || dup.height || '',
+      hometown: primary.hometown || dup.hometown || '',
+      highSchool: primary.highSchool || dup.highSchool || '',
+      major: primary.major || dup.major || '',
+      pronunciation: primary.pronunciation || dup.pronunciation || '',
+      seasons: Array.from(new Set([...(primary.seasons || []), ...(dup.seasons || [])])),
+      seasonMeta: { ...(dup.seasonMeta || {}), ...(primary.seasonMeta || {}) },
+      aliases: Array.from(
+        new Set([
+          ...(primary.aliases || []),
+          ...(dup.aliases || []),
+          ...generateAliases(dup.name)
+        ])
+      )
+    };
+
+    const nextRoster = [...roster.filter((a) => a.id !== primaryId && a.id !== duplicateId), merged];
+    setRoster(nextRoster);
+    localStorage.setItem(LS_KEYS.roster, JSON.stringify(nextRoster));
+
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(db, ROSTER_COLLECTION, primaryId), merged, { merge: true });
+      batch.delete(doc(db, ROSTER_COLLECTION, duplicateId));
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(`Merged "${dup.name}" into "${primary.name}".`);
+    } catch (err) {
+      console.error('[wwrest] Merge athletes error:', err);
+      setCloudStatus('error');
+    }
+  }
+
+  async function deleteRosterItem(id) {
+    const next = roster.filter((r) => r.id !== id);
+    setRoster(next);
+    localStorage.setItem(LS_KEYS.roster, JSON.stringify(next));
+    try {
+      await deleteDoc(doc(db, ROSTER_COLLECTION, id));
+    } catch (err) {
+      console.error('[wwrest] Delete roster error:', err);
+    }
+  }
+
+  // --- Schedule & Canonical Event Series Mutations ---
+  async function ensureCanonicalSeries({ rawName, eventType, overrideSeriesId = null }) {
+    if (overrideSeriesId) {
+      const existing = eventSeries.find((s) => s.id === overrideSeriesId);
+      if (existing) {
+        const updatedAliases = Array.from(
+          new Set([...(existing.aliases || []), canonicalizeEventTitle(rawName), rawName])
+        );
+        const updatedSeries = { ...existing, aliases: updatedAliases };
+        const nextSeriesList = [...eventSeries.filter((s) => s.id !== existing.id), updatedSeries];
+        setEventSeries(nextSeriesList);
+        localStorage.setItem(LS_KEYS.events, JSON.stringify(nextSeriesList));
+        await setDoc(doc(db, EVENTS_COLLECTION, existing.id), updatedSeries, { merge: true });
+        return updatedSeries;
+      }
+    }
+
+    const resolved = resolveCanonicalEventSeries(rawName, eventType, eventSeries);
+    if (resolved.series) return resolved.series;
+
+    const id = slugifyId('series', resolved.canonicalTitle || rawName);
+    const created = {
+      id,
+      title: resolved.canonicalTitle || rawName,
+      eventType,
+      aliases: Array.from(new Set([resolved.canonicalTitle, rawName].filter(Boolean)))
+    };
+    const nextSeriesList = [...eventSeries.filter((s) => s.id !== id), created].sort((a, b) =>
+      String(a.title || '').localeCompare(String(b.title || ''))
+    );
+    setEventSeries(nextSeriesList);
+    localStorage.setItem(LS_KEYS.events, JSON.stringify(nextSeriesList));
+    await setDoc(doc(db, EVENTS_COLLECTION, id), created, { merge: true });
+    return created;
+  }
+
+  async function persistCompetitionItem(comp, overrideSeriesId = null) {
+    const series = await ensureCanonicalSeries({
+      rawName: comp.name,
+      eventType: comp.eventType,
+      overrideSeriesId
+    });
+    const id = comp.id || slugifyId('comp', `${comp.seasonId}_${comp.date}_${comp.name}`);
+    const sameDayExisting = competitions.filter(
+      (c) =>
+        c.seasonId === (comp.seasonId || selectedSeason) &&
+        (c.date || '') === (comp.date || '') &&
+        c.id !== id
+    );
+    const defaultOrder =
+      comp.eventOrder != null
+        ? Number(comp.eventOrder)
+        : sameDayExisting.reduce((max, c) => Math.max(max, Number(c.eventOrder) || 0), 0) + 1;
+    const payload = {
+      ...comp,
+      id,
+      seasonId: comp.seasonId || selectedSeason,
+      eventOrder: defaultOrder,
+      canonicalEventId: series.id,
+      canonicalEventTitle: series.title
+    };
+    const next = [...competitions.filter((c) => c.id !== id), payload].sort(
+      compareEventsChronological
+    );
+    setCompetitions(next);
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(next));
+    try {
+      await setDoc(doc(db, COMP_COLLECTION, id), payload, { merge: true });
+      setCloudStatus('synced');
+      setStatusBanner(`Saved "${payload.name}" (Series: ${series.title}).`);
+    } catch (err) {
+      console.error('[wwrest] Competition write error:', err);
+      setCloudStatus('error');
+    }
+  }
+
+  async function reorderSameDayCompetition(compId, direction) {
+    const target = competitions.find((c) => c.id === compId);
+    if (!target) return;
+    const sameDayList = competitions
+      .filter(
+        (c) => c.seasonId === target.seasonId && (c.date || '') === (target.date || '')
+      )
+      .sort(compareEventsChronological);
+    const idx = sameDayList.findIndex((c) => c.id === compId);
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= sameDayList.length) return;
+
+    const reordered = [...sameDayList];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(swapIdx, 0, moved);
+
+    const updatedMap = new Map();
+    const batch = writeBatch(db);
+    reordered.forEach((item, i) => {
+      const nextItem = { ...item, eventOrder: i + 1 };
+      updatedMap.set(item.id, nextItem);
+      batch.set(doc(db, COMP_COLLECTION, item.id), { eventOrder: i + 1 }, { merge: true });
+    });
+
+    const nextComps = competitions
+      .map((c) => updatedMap.get(c.id) || c)
+      .sort(compareEventsChronological);
+    const nextBouts = bouts.map((b) =>
+      updatedMap.has(b.competitionId)
+        ? { ...b, eventOrder: updatedMap.get(b.competitionId).eventOrder }
+        : b
+    );
+    bouts.forEach((b) => {
+      if (updatedMap.has(b.competitionId)) {
+        batch.set(
+          doc(db, BOUTS_COLLECTION, b.id),
+          { eventOrder: updatedMap.get(b.competitionId).eventOrder },
+          { merge: true }
+        );
+      }
+    });
+
+    setCompetitions(nextComps);
+    setBouts(nextBouts);
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(nextComps));
+    localStorage.setItem(LS_KEYS.bouts, JSON.stringify(nextBouts));
+
+    try {
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(`Updated same-day event order for ${target.date || 'TBD'}.`);
+    } catch (err) {
+      console.error('[wwrest] Reorder same-day event error:', err);
+      setCloudStatus('error');
+    }
+  }
+
+  async function commitBulkScheduleRows(rowsToCommit) {
+    if (!rowsToCommit.length) return;
+    const seriesMap = new Map(eventSeries.map((s) => [s.id, s]));
+    const compMap = new Map(competitions.map((c) => [c.id, c]));
+    const dayCounters = new Map();
+    const batch = writeBatch(db);
+
+    for (let idx = 0; idx < rowsToCommit.length; idx++) {
+      const row = rowsToCommit[idx];
+      let targetSeries = null;
+      if (row.linkToSeriesId && seriesMap.has(row.linkToSeriesId)) {
+        const existingSeries = seriesMap.get(row.linkToSeriesId);
+        const existingTitle =
+          existingSeries.title ||
+          (Array.isArray(existingSeries.aliases) && existingSeries.aliases[0]) ||
+          canonicalizeEventTitle(row.name) ||
+          row.name;
+        targetSeries = {
+          ...existingSeries,
+          id: existingSeries.id,
+          title: existingTitle,
+          eventType: existingSeries.eventType || row.eventType,
+          aliases: Array.from(
+            new Set([
+              ...(existingSeries.aliases || []),
+              existingTitle,
+              canonicalizeEventTitle(row.name),
+              row.name
+            ].filter(Boolean))
+          )
+        };
+      } else {
+        const resolved = resolveCanonicalEventSeries(
+          row.name,
+          row.eventType,
+          Array.from(seriesMap.values())
+        );
+        if (resolved.series) {
+          const resTitle =
+            resolved.series.title ||
+            (Array.isArray(resolved.series.aliases) && resolved.series.aliases[0]) ||
+            resolved.canonicalTitle ||
+            row.name;
+          targetSeries = {
+            ...resolved.series,
+            title: resTitle,
+            aliases: Array.from(
+              new Set([...(resolved.series.aliases || []), resTitle, row.name].filter(Boolean))
+            )
+          };
+        } else {
+          const cleanTitle = resolved.canonicalTitle || row.name || `Event ${idx + 1}`;
+          const sId =
+            slugifyId('series', cleanTitle) !== 'series_'
+              ? slugifyId('series', cleanTitle)
+              : `series_${Date.now()}_${idx}`;
+          targetSeries = {
+            id: sId,
+            title: cleanTitle,
+            eventType: row.eventType,
+            aliases: Array.from(new Set([cleanTitle, row.name].filter(Boolean)))
+          };
+        }
+      }
+      seriesMap.set(targetSeries.id, targetSeries);
+      batch.set(doc(db, EVENTS_COLLECTION, targetSeries.id), targetSeries, { merge: true });
+
+      const rawSlug = slugifyId('comp', `${selectedSeason}_${row.date || 'tbd'}_${row.name}`);
+      const compId = rawSlug !== 'comp_' ? rawSlug : `comp_${selectedSeason}_${Date.now()}_${idx}`;
+      const prevComp = compMap.get(compId) || {};
+      const dateKey = row.date || prevComp.date || 'tbd';
+      const nextDayOrder = (dayCounters.get(dateKey) || 0) + 1;
+      dayCounters.set(dateKey, nextDayOrder);
+      const updatedComp = {
+        ...prevComp,
+        id: compId,
+        seasonId: selectedSeason,
+        date: row.date || prevComp.date || '',
+        eventOrder: prevComp.eventOrder != null ? prevComp.eventOrder : nextDayOrder,
+        name: row.name,
+        eventType: row.eventType,
+        locationType: row.locationType,
+        venue: row.venue || prevComp.venue || '',
+        startingWeight: row.eventType === 'dual' ? row.startingWeight || '103' : '',
+        isConference: Boolean(row.isConference),
+        isPostseason: Boolean(row.isPostseason),
+        canonicalEventId: targetSeries.id,
+        canonicalEventTitle: targetSeries.title || row.name
+      };
+      compMap.set(compId, updatedComp);
+      batch.set(doc(db, COMP_COLLECTION, compId), updatedComp, { merge: true });
+    }
+
+    const nextSeries = Array.from(seriesMap.values()).sort((a, b) =>
+      String(a.title || '').localeCompare(String(b.title || ''))
+    );
+    const nextComps = Array.from(compMap.values()).sort(compareEventsChronological);
+
+    setEventSeries(nextSeries);
+    setCompetitions(nextComps);
+    localStorage.setItem(LS_KEYS.events, JSON.stringify(nextSeries));
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(nextComps));
+
+    try {
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(`Imported ${rowsToCommit.length} schedule events into ${selectedSeason}.`);
+    } catch (err) {
+      console.error('[wwrest] Bulk schedule write error:', err);
+      setCloudStatus('error');
+      setStatusBanner(`Schedule imported locally (Firestore sync warning: ${err?.message})`);
+    }
+  }
+
+  async function mergeCanonicalSeries(primaryId, duplicateId) {
+    if (!primaryId || !duplicateId || primaryId === duplicateId) return;
+    const primary = eventSeries.find((s) => s.id === primaryId);
+    const dup = eventSeries.find((s) => s.id === duplicateId);
+    if (!primary || !dup) return;
+
+    const merged = {
+      ...primary,
+      aliases: Array.from(new Set([...(primary.aliases || []), ...(dup.aliases || []), dup.title]))
+    };
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, EVENTS_COLLECTION, primaryId), merged, { merge: true });
+    batch.delete(doc(db, EVENTS_COLLECTION, duplicateId));
+
+    const updatedComps = competitions.map((c) => {
+      if (c.canonicalEventId !== duplicateId) return c;
+      const nextComp = {
+        ...c,
+        canonicalEventId: primary.id,
+        canonicalEventTitle: primary.title
+      };
+      batch.set(doc(db, COMP_COLLECTION, c.id), nextComp, { merge: true });
+      return nextComp;
+    });
+
+    const nextSeries = [...eventSeries.filter((s) => s.id !== primaryId && s.id !== duplicateId), merged].sort(
+      (a, b) => String(a.title || '').localeCompare(String(b.title || ''))
+    );
+
+    setEventSeries(nextSeries);
+    setCompetitions(updatedComps);
+    localStorage.setItem(LS_KEYS.events, JSON.stringify(nextSeries));
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(updatedComps));
+
+    try {
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(`Merged event series "${dup.title}" into "${primary.title}".`);
+    } catch (err) {
+      console.error('[wwrest] Merge event series error:', err);
+    }
+  }
+
+  async function deleteCompetitionItem(id) {
+    const next = competitions.filter((c) => c.id !== id);
+    setCompetitions(next);
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(next));
+    try {
+      await deleteDoc(doc(db, COMP_COLLECTION, id));
+    } catch (err) {
+      console.error('[wwrest] Delete competition error:', err);
+    }
+  }
+
+  async function persistSeasonItem(seasonObj) {
+    const id = seasonObj.seasonId.trim();
+    if (!id) return;
+    const payload = {
+      seasonId: id,
+      label: seasonObj.label?.trim() || id,
+      tdPoints: 2,
+      techMargin: 10,
+      periodsLabel: '2x3:00 Freestyle',
+      weightClasses: seasonObj.weightClasses || WEIGHT_CLASSES,
+      isActive: Boolean(seasonObj.isActive)
+    };
+    const next = [...seasons.filter((s) => s.seasonId !== id), payload].sort((a, b) =>
+      (b.seasonId || '').localeCompare(a.seasonId || '')
+    );
+    setSeasons(next);
+    localStorage.setItem(LS_KEYS.seasons, JSON.stringify(next));
+    try {
+      await setDoc(doc(db, SEASONS_COLLECTION, id), payload, { merge: true });
+      setCloudStatus('synced');
+      setStatusBanner(`Saved season ${payload.label}.`);
+    } catch (err) {
+      console.error('[wwrest] Season write error:', err);
+    }
+  }
+
+  // --- Phase 2: Save FloWrestling Tournament CSV Bouts ---
+  async function saveFloTournamentBouts({
+    competition,
+    parsedBouts,
+    tournamentFinish,
+    tournamentTeamPts
+  }) {
+    const priorForEvent = bouts.filter(
+      (b) => b.competitionId === competition.id && b.source === 'flo_csv'
+    );
+    const batch = writeBatch(db);
+
+    for (const old of priorForEvent) {
+      batch.delete(doc(db, BOUTS_COLLECTION, old.id));
+    }
+
+    const createdBouts = parsedBouts.map((b, idx) => {
+      const boutId = `bout_${competition.id}_${b.weight}_${b.athleteId}_${idx + 1}`;
+      const docObj = {
+        id: boutId,
+        seasonId: competition.seasonId,
+        competitionId: competition.id,
+        competitionName: competition.name,
+        canonicalEventId: competition.canonicalEventId || '',
+        canonicalEventTitle: competition.canonicalEventTitle || competition.name,
+        date: competition.date || '',
+        eventOrder: competition.eventOrder != null ? Number(competition.eventOrder) : 999,
+        eventType: 'tournament',
+        source: 'flo_csv',
+        weight: b.weight,
+        isExhibition: false,
+        round: b.round,
+        roundOrder: b.roundOrder,
+        athleteId: b.athleteId,
+        wrestlerName: b.wrestlerName,
+        opponentName: b.opponentName,
+        opponentSchool: b.opponentSchool,
+        result: b.result,
+        method: b.method,
+        scoreDetail: b.scoreDetail,
+        winnerScore: b.winnerScore,
+        loserScore: b.loserScore,
+        durationSec: b.durationSec,
+        td: b.td || 0,
+        rv: b.rv || 0,
+        esc: b.esc || 0,
+        nf: b.nf || 0,
+        periodLog: Array.isArray(b.periodLog) ? b.periodLog : []
+      };
+      batch.set(doc(db, BOUTS_COLLECTION, boutId), docObj, { merge: true });
+      return docObj;
+    });
+
+    const updatedComp = {
+      ...competition,
+      tournamentFinish: tournamentFinish || competition.tournamentFinish || '',
+      tournamentTeamPts:
+        tournamentTeamPts !== '' && tournamentTeamPts != null
+          ? Number(tournamentTeamPts)
+          : competition.tournamentTeamPts ?? null,
+      floCsvImported: true,
+      boutCount: createdBouts.length
+    };
+    batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+
+    const nextBouts = [
+      ...bouts.filter((b) => !(b.competitionId === competition.id && b.source === 'flo_csv')),
+      ...createdBouts
+    ];
+    const nextComps = [...competitions.filter((c) => c.id !== competition.id), updatedComp].sort(
+      compareEventsChronological
+    );
+
+    setBouts(nextBouts);
+    setCompetitions(nextComps);
+    localStorage.setItem(LS_KEYS.bouts, JSON.stringify(nextBouts));
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(nextComps));
+
+    try {
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(
+        `Saved ${createdBouts.length} FloWrestling bouts for ${competition.name} into ${BOUTS_COLLECTION}.`
+      );
+    } catch (err) {
+      console.error('[wwrest] Flo CSV save error:', err);
+      setCloudStatus('error');
+      setStatusBanner(`Saved locally (Firestore error: ${err?.message})`);
+    }
+  }
+
+  // --- Phase 2C: Enrich Existing Tournament Bouts with TrackWrestling Score Sheet Telemetry ---
+  async function enrichTournamentBoutsWithTrack({ competition, matchedPairs }) {
+    const validPairs = matchedPairs.filter((p) => p.matchedBout);
+    if (!validPairs.length) return;
+
+    const batch = writeBatch(db);
+    const updatesById = new Map();
+
+    for (const pair of validPairs) {
+      const updated = {
+        ...pair.matchedBout,
+        td: pair.td,
+        rv: pair.rv,
+        esc: pair.esc,
+        nf: pair.nf,
+        trackEnriched: true
+      };
+      updatesById.set(updated.id, updated);
+      batch.set(doc(db, BOUTS_COLLECTION, updated.id), updated, { merge: true });
+    }
+
+    const updatedComp = {
+      ...competition,
+      trackTourneyEnriched: true
+    };
+    batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+
+    const nextBouts = bouts.map((b) => updatesById.get(b.id) || b);
+    const nextComps = [...competitions.filter((c) => c.id !== competition.id), updatedComp].sort(
+      (a, b) => (a.date || '').localeCompare(b.date || '')
+    );
+
+    setBouts(nextBouts);
+    setCompetitions(nextComps);
+    localStorage.setItem(LS_KEYS.bouts, JSON.stringify(nextBouts));
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(nextComps));
+
+    try {
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(
+        `Merged TrackWrestling scoring telemetry onto ${validPairs.length} bouts in ${competition.name}.`
+      );
+    } catch (err) {
+      console.error('[wwrest] Track tournament enrich error:', err);
+      setCloudStatus('error');
+      setStatusBanner(`Merged locally (Firestore error: ${err?.message})`);
+    }
+  }
+
+  // --- Phase 2B: Save TrackWrestling Dual Print Score Sheet Bouts ---
+  async function saveTrackDualBouts({
+    competition,
+    parsedBouts,
+    teamScoreUs,
+    teamScoreOpp,
+    teamDeductionUs = 0,
+    teamDeductionOpp = 0,
+    teamDeductionNote = '',
+    tiebreakerWinner = '',
+    tiebreakerCriterion = ''
+  }) {
+    const priorForDual = bouts.filter((b) => b.competitionId === competition.id);
+    const batch = writeBatch(db);
+
+    for (const old of priorForDual) {
+      batch.delete(doc(db, BOUTS_COLLECTION, old.id));
+    }
+
+    const createdBouts = parsedBouts.map((b, idx) => {
+      const boutId = `bout_${competition.id}_${b.isExhibition ? 'exh_' : ''}${b.weight}_${idx + 1}`;
+      const docObj = {
+        id: boutId,
+        seasonId: competition.seasonId,
+        competitionId: competition.id,
+        competitionName: competition.name,
+        canonicalEventId: competition.canonicalEventId || '',
+        canonicalEventTitle: competition.canonicalEventTitle || competition.name,
+        date: competition.date || '',
+        eventOrder: competition.eventOrder != null ? Number(competition.eventOrder) : 999,
+        eventType: 'dual',
+        source: 'track_dual',
+        boutOrder: b.boutOrder,
+        weight: b.weight,
+        isExhibition: Boolean(b.isExhibition),
+        round: b.round,
+        roundOrder: b.roundOrder,
+        athleteId: b.athleteId,
+        wrestlerName: b.wrestlerName,
+        opponentName: b.opponentName,
+        opponentSchool: b.opponentSchool,
+        result: b.result,
+        method: b.method,
+        scoreDetail: b.scoreDetail,
+        winnerScore: b.winnerScore,
+        loserScore: b.loserScore,
+        durationSec: b.durationSec,
+        teamPtsFor: b.teamPtsFor,
+        teamPtsAgainst: b.teamPtsAgainst,
+        td: b.td || 0,
+        rv: b.rv || 0,
+        esc: b.esc || 0,
+        nf: b.nf || 0,
+        periodLog: Array.isArray(b.periodLog) ? b.periodLog : []
+      };
+      batch.set(doc(db, BOUTS_COLLECTION, boutId), docObj, { merge: true });
+      return docObj;
+    });
+
+    const updatedComp = {
+      ...competition,
+      teamScoreUs,
+      teamScoreOpp,
+      teamDeductionUs: Number(teamDeductionUs) || 0,
+      teamDeductionOpp: Number(teamDeductionOpp) || 0,
+      teamDeductionNote: String(teamDeductionNote || '').trim(),
+      tiebreakerWinner: tiebreakerWinner || '',
+      tiebreakerCriterion: tiebreakerCriterion || '',
+      trackDualImported: true,
+      boutCount: createdBouts.length
+    };
+    batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+
+    const nextBouts = [
+      ...bouts.filter((b) => b.competitionId !== competition.id),
+      ...createdBouts
+    ];
+    const nextComps = [...competitions.filter((c) => c.id !== competition.id), updatedComp].sort(
+      compareEventsChronological
+    );
+
+    setBouts(nextBouts);
+    setCompetitions(nextComps);
+    localStorage.setItem(LS_KEYS.bouts, JSON.stringify(nextBouts));
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(nextComps));
+
+    try {
+      await batch.commit();
+      setCloudStatus('synced');
+      setStatusBanner(
+        `Saved ${createdBouts.length} dual bouts (${teamScoreUs}-${teamScoreOpp}) for ${competition.name}.`
+      );
+    } catch (err) {
+      console.error('[wwrest] Track dual save error:', err);
+      setCloudStatus('error');
+      setStatusBanner(`Saved locally (Firestore error: ${err?.message})`);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col">
+      {/* =================================================================== */}
+      {/* TOP GLOBAL HEADER — PLUM BURGUNDY (#4c0519) + ACCENT (#fb7185)       */}
+      {/* =================================================================== */}
+      <header
+        style={{ backgroundColor: '#4c0519' }}
+        className="text-white border-b border-rose-900/70 sticky top-0 z-30"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <div
+            onClick={() => setActivePillar('home')}
+            className="flex items-center gap-3 cursor-pointer group"
+          >
+            <div
+              style={{ background: 'linear-gradient(135deg, #be123c, #fb7185)' }}
+              className="w-9 h-9 rounded-xl flex items-center justify-center shadow-lg shadow-black/40"
+            >
+              {renderLucideIcon(Swords, 'w-5 h-5 text-white')}
+            </div>
+            <div>
+              <h1 className="text-sm sm:text-base font-extrabold tracking-tight leading-tight group-hover:text-[#fb7185] transition">
+                Gettysburg Women's Wrestling Command Center
+              </h1>
+              <p className="text-[11px] text-rose-200/80 hidden sm:block">
+                Program History and Records • NCAA Freestyle Dual & Tournament SID Analytics
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {/* Global Wrestler Quick Search */}
+            <div className="relative hidden md:block w-52">
+              <span className="pointer-events-none absolute left-2.5 top-2 text-rose-200/70">
+                {renderLucideIcon(Search, 'h-3.5 w-3.5')}
+              </span>
+              <input
+                type="text"
+                value={globalSearch}
+                onChange={(e) => setGlobalSearch(e.target.value)}
+                placeholder="Search wrestler..."
+                className="w-full rounded-lg border border-rose-800/80 bg-black/25 py-1.5 pl-8 pr-3 text-xs text-white placeholder-rose-200/60 focus:border-[#fb7185] focus:bg-black/40 focus:outline-none"
+              />
+              {globalSearchResults.length > 0 && (
+                <div className="absolute right-0 z-40 mt-1 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-xl">
+                  {globalSearchResults.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        setInspectedAthlete(a);
+                        setGlobalSearch('');
+                      }}
+                      className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-none hover:bg-rose-50"
+                    >
+                      <div>
+                        <div className="font-bold text-[#4c0519]">{a.name}</div>
+                        {a.pronunciation && (
+                          <div className="text-[10px] italic text-slate-500">
+                            ({a.pronunciation})
+                          </div>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        {a.weight ? `${a.weight} lbs` : ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Cloud Sync Status Button */}
+            <button
+              type="button"
+              onClick={fetchFromFirebase}
+              disabled={loading}
+              title={cloudSourceDetail}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
+                cloudStatus === 'synced'
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25'
+                  : cloudStatus === 'syncing'
+                  ? 'bg-black/30 text-rose-200 border-rose-800'
+                  : 'bg-rose-500/20 text-rose-200 border-rose-400/40 hover:bg-rose-500/30'
+              }`}
+            >
+              {cloudStatus === 'synced' ? (
+                <>
+                  {renderLucideIcon(Cloud, 'w-3.5 h-3.5 text-emerald-400')}
+                  <span>
+                    Cloud Synced ({roster.length} / {bouts.length})
+                  </span>
+                </>
+              ) : cloudStatus === 'syncing' ? (
+                <>
+                  {renderLucideIcon(RefreshCw, 'w-3.5 h-3.5 animate-spin text-[#fb7185]')}
+                  <span>Syncing...</span>
+                </>
+              ) : (
+                <>
+                  {renderLucideIcon(CloudOff, 'w-3.5 h-3.5 text-rose-300')}
+                  <span>Cloud Error</span>
+                </>
+              )}
+            </button>
+
+            {/* Return to Landing Button */}
+            {activePillar !== 'home' && (
+              <button
+                type="button"
+                onClick={() => setActivePillar('home')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-black/30 hover:bg-black/45 text-rose-100 border border-rose-800/80 transition cursor-pointer"
+              >
+                {renderLucideIcon(Home, 'w-4 h-4 text-[#fb7185]')}
+                <span>Command Hub</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* PILLAR NAVIGATION SUB-BAR */}
+        {activePillar !== 'home' && (
+          <div className="bg-black/35 border-t border-rose-900/70 overflow-x-auto">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center gap-1 py-1.5 text-xs font-semibold whitespace-nowrap">
+              {[
+                {
+                  id: 'master',
+                  label: '1. Master Data',
+                  icon: Database,
+                  activeClass: 'bg-cyan-600 text-white shadow-sm'
+                },
+                {
+                  id: 'ingest',
+                  label: '2. Match Ingestion',
+                  icon: Upload,
+                  activeClass: 'bg-[#fb7185] text-[#4c0519] font-extrabold shadow-sm'
+                },
+                {
+                  id: 'boxscores',
+                  label: '3. Event Box Scores',
+                  icon: ClipboardList,
+                  activeClass: 'bg-indigo-600 text-white shadow-sm'
+                },
+                {
+                  id: 'stats',
+                  label: '4. Season & Career',
+                  icon: Layers,
+                  activeClass: 'bg-emerald-600 text-white shadow-sm'
+                },
+                {
+                  id: 'records',
+                  label: '5. Record Book',
+                  icon: Trophy,
+                  activeClass: 'bg-rose-600 text-white shadow-sm'
+                }
+              ].map((nav) => {
+                const active = activePillar === nav.id;
+                return (
+                  <button
+                    key={nav.id}
+                    type="button"
+                    onClick={() => setActivePillar(nav.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition cursor-pointer ${
+                      active
+                        ? nav.activeClass
+                        : 'text-rose-200/80 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {renderLucideIcon(nav.icon, 'w-3.5 h-3.5')}
+                    <span>{nav.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* STATUS BANNER */}
+      {statusBanner && (
+        <div className="bg-rose-50 border-b border-rose-200">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between text-xs font-medium text-[#4c0519]">
+            <span className="inline-flex items-center gap-1.5">
+              {renderLucideIcon(CheckCircle2, 'h-4 w-4 text-rose-600')}
+              {statusBanner}
+            </span>
+            <button
+              type="button"
+              onClick={() => setStatusBanner('')}
+              className="text-rose-800 hover:text-[#4c0519] p-0.5"
+            >
+              {renderLucideIcon(X, 'h-3.5 w-3.5')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ATHLETE QUICK INSPECT MODAL */}
+      {inspectedAthlete && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-md w-full p-5 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[#4c0519]">{inspectedAthlete.name}</h3>
+                <p className="text-xs text-slate-500">
+                  {inspectedAthlete.weight ? `${inspectedAthlete.weight} lbs` : 'Unassigned'} •{' '}
+                  {inspectedAthlete.classYear || 'Class N/A'}{' '}
+                  {inspectedAthlete.height ? `• ${inspectedAthlete.height}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedAthlete(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                {renderLucideIcon(X, 'h-4 w-4')}
+              </button>
+            </div>
+            <div className="text-xs space-y-1.5 text-slate-700">
+              <div>
+                <strong>Pronunciation:</strong> {inspectedAthlete.pronunciation || '—'}
+              </div>
+              <div>
+                <strong>Hometown:</strong> {inspectedAthlete.hometown || '—'}
+              </div>
+              <div>
+                <strong>High School:</strong> {inspectedAthlete.highSchool || '—'}
+              </div>
+              <div>
+                <strong>Major:</strong> {inspectedAthlete.major || '—'}
+              </div>
+              <div>
+                <strong>Seasons & Weights:</strong>{' '}
+                {(inspectedAthlete.seasons || [])
+                  .map((s) => {
+                    const snap = inspectedAthlete.seasonMeta?.[s];
+                    return snap ? `${s} (${snap.weight} / ${snap.classYear || '—'})` : s;
+                  })
+                  .join(', ') || '—'}
+              </div>
+              <div>
+                <strong>Track/Flo Aliases:</strong>{' '}
+                {(inspectedAthlete.aliases || []).join(', ') || '—'}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MAIN WORKSPACE */}
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1">
+        {activePillar === 'home' ? (
+          <FivePillarLandingPage
+            seasons={seasons}
+            selectedSeason={selectedSeason}
+            setSelectedSeason={setSelectedSeason}
+            seasonRoster={seasonRoster}
+            seasonComps={seasonComps}
+            seasonBouts={seasonBouts}
+            dualStats={dualStats}
+            onOpenPillar={(pillarId, subSection) => {
+              if (subSection) setMasterSection(subSection);
+              setActivePillar(pillarId);
+            }}
+          />
+        ) : activePillar === 'master' ? (
+          <MasterDataSection
+            seasons={seasons}
+            selectedSeason={selectedSeason}
+            setSelectedSeason={setSelectedSeason}
+            seasonRoster={seasonRoster}
+            allRoster={roster}
+            seasonComps={seasonComps}
+            allCompetitions={competitions}
+            eventSeries={eventSeries}
+            masterSection={masterSection}
+            setMasterSection={setMasterSection}
+            onSaveWrestler={persistRosterItem}
+            onCommitBulkRoster={commitParsedRosterRows}
+            onCarryOverReturners={carryOverReturningWrestlers}
+            onMergeAthletes={mergeDuplicateAthletes}
+            onDeleteWrestler={deleteRosterItem}
+            onSaveComp={persistCompetitionItem}
+            onReorderComp={reorderSameDayCompetition}
+            onCommitBulkSchedule={commitBulkScheduleRows}
+            onMergeSeries={mergeCanonicalSeries}
+            onDeleteComp={deleteCompetitionItem}
+            onSaveSeason={persistSeasonItem}
+            onNotify={setStatusBanner}
+          />
+        ) : activePillar === 'ingest' ? (
+          <MatchIngestionSection
+            seasons={seasons}
+            selectedSeason={selectedSeason}
+            setSelectedSeason={setSelectedSeason}
+            seasonComps={seasonComps}
+            allRoster={roster}
+            existingBouts={bouts}
+            onSaveFloTournament={saveFloTournamentBouts}
+            onEnrichTournamentTrack={enrichTournamentBoutsWithTrack}
+            onSaveTrackDual={saveTrackDualBouts}
+            onGoToSchedule={() => {
+              setMasterSection('schedule');
+              setActivePillar('master');
+            }}
+          />
+        ) : activePillar === 'boxscores' ? (
+          <EventBoxScoresSection
+            seasons={seasons}
+            selectedSeason={selectedSeason}
+            setSelectedSeason={setSelectedSeason}
+            seasonComps={seasonComps}
+            allBouts={bouts}
+            onNotify={setStatusBanner}
+          />
+        ) : activePillar === 'stats' ? (
+          <SeasonCareerCompilerSection
+            seasons={seasons}
+            selectedSeason={selectedSeason}
+            setSelectedSeason={setSelectedSeason}
+            allRoster={roster}
+            allCompetitions={competitions}
+            allBouts={bouts}
+            onNotify={setStatusBanner}
+          />
+        ) : (
+          <RecordBookSection
+            seasons={seasons}
+            allRoster={roster}
+            allCompetitions={competitions}
+            allBouts={bouts}
+            onNotify={setStatusBanner}
+          />
+        )}
+      </main>
+
+      {/* LANDING PAGE FOOTER WITH COMMAND HUBS LINK */}
+      {activePillar === 'home' && (
+        <footer className="border-t border-slate-200 bg-white mt-auto">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
+            <span>Gettysburg College Women's Wrestling Command Center • wwrest-records</span>
+            <a
+              href="https://www.bulletscheduling.online"
+              className="inline-flex items-center gap-1.5 font-bold text-[#4c0519] hover:text-rose-700 transition"
+            >
+              <span>All Sport Command Hubs (bulletscheduling.online)</span>
+              {renderLucideIcon(ExternalLink, 'h-3.5 w-3.5')}
+            </a>
+          </div>
+        </footer>
+      )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 4. FIVE-PILLAR COMMAND HUB LANDING PAGE
+// ============================================================================
+function FivePillarLandingPage({
+  seasons,
+  selectedSeason,
+  setSelectedSeason,
+  seasonRoster,
+  seasonComps,
+  seasonBouts,
+  dualStats,
+  onOpenPillar
+}) {
+  const weightsCovered = WEIGHT_CLASSES.filter((w) =>
+    seasonRoster.some((r) => String(r.displayWeight) === w)
+  ).length;
+  const tourneys = seasonComps.filter((c) => c.eventType === 'tournament');
+
+  const pillars = [
+    {
+      id: 'master',
+      step: 'PILLAR 1',
+      title: 'Master Data & Schedule',
+      subtitle: '8-Field Roster (103–207), Cross-Season Matching & Canonical Events',
+      description:
+        'Manage Name, Class, Weight (103–207), Height, Hometown, High School, Major, and Pronunciation, plus tab-separated Sheets imports and event series.',
+      icon: Database,
+      metric: `${seasonRoster.length} Wrestlers • ${seasonComps.length} Events`,
+      actionLabel: 'Open Master Data'
+    },
+    {
+      id: 'ingest',
+      step: 'PILLAR 2',
+      title: 'Match & Tournament Ingestion',
+      subtitle: 'NCAA Women\'s Dual Score Sheet + FloWrestling CSV Parser',
+      description:
+        'Paste TrackWrestling Dual Print Score Sheets (2-period freestyle, 10-pt TF, 5/4/3 classification pts) or upload FloWrestling tournament CSV exports.',
+      icon: Upload,
+      metric: `${seasonBouts.length} Bouts Ingested`,
+      actionLabel: 'Open Match Ingestion'
+    },
+    {
+      id: 'boxscores',
+      step: 'PILLAR 3',
+      title: 'Event Box Scores & Recaps',
+      subtitle: 'Enhanced Dual & Tournament Sidearm HTML Box Scores',
+      description:
+        'Generate enhanced dual box scores with expandable Period 1–2 freestyle scoring logs and tournament summary tables for gettysburgsports.com.',
+      icon: ClipboardList,
+      metric: `${dualStats.totalDuals} Duals • ${tourneys.length} Tourneys`,
+      actionLabel: 'Open Event Box Scores'
+    },
+    {
+      id: 'stats',
+      step: 'PILLAR 4',
+      title: 'Season & Career Compiler',
+      subtitle: 'Team Totals, Individual Splits, Avg Win Time & Fastest Pins',
+      description:
+        'Compile one-step season and career statistical tables with expandable bout-by-bout logs, bonus-point rates, and InDesign TSV meet notes.',
+      icon: Layers,
+      metric: `${seasonBouts.length} Season Bouts`,
+      actionLabel: 'Open Season & Career Stats'
+    },
+    {
+      id: 'records',
+      step: 'PILLAR 5',
+      title: 'Record Book & Bout History',
+      subtitle: 'All-Time Leaderboards & Weight-Class Filterable History (103–207)',
+      description:
+        'Explore career and single-season leaderboards filterable by weight class, longest win streaks, fastest pins, and complete athlete bout histories.',
+      icon: BookOpen,
+      metric: '103–207 • Career & Season',
+      actionLabel: 'Open Record Book'
+    }
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* SEASON SNAPSHOT BAR */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-6">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Active Season View
+            </div>
+            <select
+              aria-label="Select Season"
+              value={selectedSeason}
+              onChange={(e) => setSelectedSeason(e.target.value)}
+              className="mt-1 bg-slate-50 border border-slate-300 rounded-md px-3 py-1.5 text-sm font-extrabold text-[#4c0519] focus:outline-none focus:ring-2 focus:ring-rose-800"
+            >
+              {seasons.map((s) => (
+                <option key={s.seasonId} value={s.seasonId}>
+                  {s.label} Season
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="h-9 w-px bg-slate-200 hidden sm:block" />
+
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Dual Record
+            </div>
+            <div className="text-xl font-black text-[#4c0519]">
+              {dualStats.w}-{dualStats.l}{' '}
+              <span className="text-xs font-semibold text-slate-500">
+                (Conf {dualStats.ccW}-{dualStats.ccL})
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Roster Coverage
+            </div>
+            <div className="text-xl font-black text-slate-900">
+              {seasonRoster.length}{' '}
+              <span className="text-xs font-semibold text-slate-500">
+                ({weightsCovered}/10 weights)
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Scheduled Events
+            </div>
+            <div className="text-xl font-black text-slate-900">
+              {seasonComps.length}{' '}
+              <span className="text-xs font-semibold text-slate-500">
+                ({dualStats.totalDuals}D / {tourneys.length}T)
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenPillar('master', 'roster')}
+            style={{ backgroundColor: '#4c0519' }}
+            className="inline-flex items-center gap-1.5 hover:opacity-90 text-white text-xs font-bold px-3.5 py-2 rounded-md transition cursor-pointer"
+          >
+            {renderLucideIcon(Users, 'h-3.5 w-3.5 text-[#fb7185]')}
+            Manage Roster
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenPillar('ingest')}
+            className="inline-flex items-center gap-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-3.5 py-2 rounded-md transition cursor-pointer"
+          >
+            {renderLucideIcon(Upload, 'h-3.5 w-3.5')}
+            Ingest Matches
+          </button>
+        </div>
+      </div>
+
+      {/* 5-PILLAR CARD GRID */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        {pillars.map((p) => (
+          <div
+            key={p.id}
+            onClick={() => onOpenPillar(p.id)}
+            className="bg-white rounded-xl border border-slate-200 hover:border-[#4c0519] shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between overflow-hidden group"
+          >
+            <div>
+              <div
+                style={{ backgroundColor: '#4c0519', borderBottomColor: '#fb7185' }}
+                className="text-white px-5 py-3.5 border-b-2 flex items-center justify-between"
+              >
+                <span
+                  style={{ color: '#fb7185' }}
+                  className="text-[11px] font-extrabold tracking-wider"
+                >
+                  {p.step}
+                </span>
+              </div>
+
+              <div className="p-5 space-y-2">
+                <div className="flex items-center gap-2.5">
+                  <div className="h-9 w-9 rounded-lg bg-rose-50 border border-rose-200 text-[#4c0519] flex items-center justify-center shrink-0">
+                    {renderLucideIcon(p.icon, 'h-5 w-5')}
+                  </div>
+                  <div>
+                    <h2 className="text-base font-extrabold text-slate-900 group-hover:text-[#4c0519] transition">
+                      {p.title}
+                    </h2>
+                    <p className="text-xs font-semibold text-slate-500">{p.subtitle}</p>
+                  </div>
+                </div>
+
+                <p className="text-xs text-slate-600 leading-relaxed pt-1">{p.description}</p>
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-600">{p.metric}</span>
+              <span className="inline-flex items-center gap-1 text-xs font-extrabold text-[#4c0519] group-hover:translate-x-0.5 transition">
+                {p.actionLabel}
+                {renderLucideIcon(ArrowRight, 'h-3.5 w-3.5')}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 7. PILLAR 3: ENHANCED EVENT BOX SCORES & SIDEARM HTML GENERATOR
+// ============================================================================
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&')
+    .replace(/</g, '<')
+    .replace(/>/g, '>')
+    .replace(/"/g, '"');
+}
+
+function getInlinePlaceBadgeHtml(placeStr) {
+  if (!placeStr) return '';
+  const p = String(placeStr).toLowerCase();
+  let bg = '#ffe4e6';
+  let fg = '#4c0519';
+  let border = '#fda4af';
+  if (p.startsWith('1st')) {
+    bg = '#fbbf24';
+    fg = '#451a03';
+    border = '#d97706';
+  } else if (p.startsWith('2nd')) {
+    bg = '#e2e8f0';
+    fg = '#0f172a';
+    border = '#94a3b8';
+  } else if (p.startsWith('3rd')) {
+    bg = '#fed7aa';
+    fg = '#431407';
+    border = '#fb923c';
+  }
+  return `<span style="display:inline-block;background:${bg};color:${fg};border:1px solid ${border};border-radius:4px;padding:1px 7px;font-size:11px;font-weight:800;margin-left:8px;">${escapeHtml(
+    placeStr
+  )} Place</span>`;
+}
+
+function buildEnhancedTournamentSidearmHtml(comp, eventBouts) {
+  const weightGroups = new Map();
+  for (const b of eventBouts) {
+    const wt = String(b.weight || '');
+    if (!weightGroups.has(wt)) weightGroups.set(wt, []);
+    weightGroups.get(wt).push(b);
+  }
+
+  const sortedWeights = Array.from(weightGroups.keys()).sort((a, b) => Number(a) - Number(b));
+  const tablesHtml = sortedWeights
+    .map((wt) => {
+      const wtBouts = weightGroups.get(wt);
+      const byAthlete = new Map();
+      for (const b of wtBouts) {
+        const key = b.athleteId || b.wrestlerName;
+        if (!byAthlete.has(key)) {
+          byAthlete.set(key, {
+            wrestlerName: b.wrestlerName,
+            bouts: [],
+            wins: 0,
+            losses: 0,
+            placeFinish: ''
+          });
+        }
+        const entry = byAthlete.get(key);
+        entry.bouts.push(b);
+        if (b.result === 'W') entry.wins++;
+        if (b.result === 'L') entry.losses++;
+        const pl = inferPlacementFromRound(b.round, b.result);
+        if (pl) entry.placeFinish = pl;
+      }
+
+      const athletes = Array.from(byAthlete.values()).sort((a, b) =>
+        a.wrestlerName.localeCompare(b.wrestlerName)
+      );
+
+      const bodyRows = athletes
+        .map((ath) => {
+          ath.bouts.sort((a, b) => (a.roundOrder || 0) - (b.roundOrder || 0));
+          const subHeader = `<tr style="background:#e2e8f0;border-top:2px solid #94a3b8;border-bottom:1px solid #cbd5e1;">
+      <td colspan="4" style="padding:7px 10px;font-weight:800;color:#0f172a;font-size:13px;">
+        ${escapeHtml(ath.wrestlerName)} <span style="font-weight:700;color:#334155;">(${ath.wins}-${
+            ath.losses
+          })</span>${getInlinePlaceBadgeHtml(ath.placeFinish)}
+      </td>
+    </tr>`;
+
+          const boutRows = ath.bouts
+            .map((b, idx) => {
+              const rowBg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+              const resColor =
+                b.result === 'W' ? '#047857' : b.result === 'L' ? '#be123c' : '#475569';
+              const oppLabel = b.opponentSchool
+                ? `<strong>${escapeHtml(b.opponentName)}</strong> <span style="color:#64748b;">(${escapeHtml(
+                    b.opponentSchool
+                  )})</span>`
+                : `<strong>${escapeHtml(b.opponentName)}</strong>`;
+              return `<tr style="background:${rowBg};border-bottom:1px solid #e2e8f0;">
+      <td style="padding:6px 10px;color:#334155;white-space:nowrap;">${escapeHtml(
+        b.round || '—'
+      )}</td>
+      <td style="padding:6px 10px;color:#0f172a;">${oppLabel}</td>
+      <td style="padding:6px 10px;text-align:center;font-weight:800;color:${resColor};">${escapeHtml(
+                b.result
+              )}</td>
+      <td style="padding:6px 10px;font-family:monospace;font-weight:700;color:#002F6C;white-space:nowrap;">${escapeHtml(
+        b.scoreDetail
+      )}</td>
+    </tr>`;
+            })
+            .join('\n');
+
+          return `${subHeader}\n${boutRows}`;
+        })
+        .join('\n');
+
+      return `<table style="width:100%;border-collapse:collapse;margin-bottom:16px;font-family:Arial,sans-serif;font-size:13px;border:1px solid #cbd5e1;">
+  <thead>
+    <tr style="background:#002F6C;color:#ffffff;">
+      <th colspan="4" style="padding:9px 12px;text-align:left;font-size:14px;font-weight:800;letter-spacing:0.02em;">${escapeHtml(
+        wt
+      )} lbs</th>
+    </tr>
+    <tr style="background:#1e293b;color:#f8fafc;font-size:11px;text-transform:uppercase;">
+      <th style="padding:6px 10px;text-align:left;width:150px;">Round</th>
+      <th style="padding:6px 10px;text-align:left;">Opponent</th>
+      <th style="padding:6px 10px;text-align:center;width:54px;">W/L</th>
+      <th style="padding:6px 10px;text-align:left;width:140px;">Result</th>
+    </tr>
+  </thead>
+  <tbody>
+${bodyRows}
+  </tbody>
+</table>`;
+    })
+    .join('\n');
+
+  const metaLine = [
+    comp.date,
+    comp.venue,
+    comp.tournamentFinish ? `Team Finish: ${comp.tournamentFinish}` : '',
+    comp.tournamentTeamPts != null ? `Team Points: ${comp.tournamentTeamPts}` : ''
+  ]
+    .filter(Boolean)
+    .join(' • ');
+
+  return `<div style="font-family:Arial,sans-serif;max-width:860px;">
+  <div style="margin-bottom:10px;font-size:13px;color:#334155;font-weight:700;">${escapeHtml(
+    metaLine
+  )}</div>
+${tablesHtml}
+</div>`;
+}
+
+function buildEnhancedDualSidearmHtml(comp, eventBouts, brandCfg) {
+  const ordered = eventBouts
+    .slice()
+    .sort((a, b) => (a.boutOrder || 0) - (b.boutOrder || 0));
+  const varsity = ordered.filter((b) => !b.isExhibition);
+  const exhibition = ordered.filter((b) => b.isExhibition);
+
+  const oppName = comp.name.replace(/^(vs\.?|at|@)\s+/i, '').trim() || 'Opponent';
+  const oppCode = (brandCfg.oppCode || 'OPP').trim().toUpperCase() || 'OPP';
+  const dedUs = Number(comp.teamDeductionUs || 0);
+  const dedOpp = Number(comp.teamDeductionOpp || 0);
+  const rawBoutUs = varsity.reduce((acc, b) => acc + (b.teamPtsFor || 0), 0);
+  const rawBoutOpp = varsity.reduce((acc, b) => acc + (b.teamPtsAgainst || 0), 0);
+  const tbWinner = comp.tiebreakerWinner || '';
+  const usScore =
+    comp.teamScoreUs ?? Math.max(0, rawBoutUs - dedUs) + (tbWinner === 'us' ? 1 : 0);
+  const oppScore =
+    comp.teamScoreOpp ?? Math.max(0, rawBoutOpp - dedOpp) + (tbWinner === 'opp' ? 1 : 0);
+
+  const gettIsHome = comp.locationType !== 'away';
+
+  let runUs = 0;
+  let runOpp = 0;
+
+  const normalizePeriodTokens = (tokens) =>
+    (tokens || []).map((t) => t.replace(/^Td(\d+)$/i, 'TD$1'));
+
+  const getStoppageInfo = (b, periods) => {
+    const method = String(b.method || '').toUpperCase();
+    const timeStr = formatDuration(b.durationSec);
+    if (!['FALL', 'TF', 'INJ', 'DEF'].includes(method) && !timeStr) return null;
+    const label =
+      method === 'FALL'
+        ? timeStr
+          ? `FALL ${timeStr}`
+          : 'FALL'
+        : timeStr || method;
+    const endPeriod = periods[1].us.length === 0 && periods[1].opp.length === 0 ? 1 : 2;
+    return { label, endPeriod };
+  };
+
+  const getBoutFinalScores = (b) => {
+    if (b.winnerScore != null && b.loserScore != null) {
+      return b.result === 'W'
+        ? { usFinal: b.winnerScore, oppFinal: b.loserScore }
+        : { usFinal: b.loserScore, oppFinal: b.winnerScore };
+    }
+    return { usFinal: '—', oppFinal: '—' };
+  };
+
+  const renderPeriodSubtable = (b) => {
+    const periods =
+      Array.isArray(b.periodLog) && b.periodLog.length >= 2
+        ? [b.periodLog[0], b.periodLog[1]]
+        : [
+            { period: 1, us: [], opp: [] },
+            { period: 2, us: [], opp: [] }
+          ];
+    const stoppage = getStoppageInfo(b, periods);
+    const { usFinal, oppFinal } = getBoutFinalScores(b);
+
+    const renderCell = (tokens, pNum, isWinnerSide) => {
+      const norm = normalizePeriodTokens(tokens);
+      const badgeHtml =
+        stoppage && stoppage.endPeriod === pNum && isWinnerSide
+          ? ` <span style="display:inline-block;background:#e2e8f0;color:#1e293b;border:1px solid #94a3b8;border-radius:4px;padding:0 5px;font-size:10px;font-weight:800;margin-left:4px;">${escapeHtml(
+              stoppage.label
+            )}</span>`
+          : '';
+      const text = norm.length ? escapeHtml(norm.join(' ')) : badgeHtml ? '' : '—';
+      return `${text}${badgeHtml}`;
+    };
+
+    return `<table style="width:100%;border-collapse:collapse;font-size:12px;background:#f8fafc;border:1px solid #cbd5e1;">
+      <thead>
+        <tr style="background:#334155;color:#ffffff;font-size:10px;text-transform:uppercase;">
+          <th style="padding:4px 8px;text-align:left;">Wrestler</th>
+          <th style="padding:4px 8px;text-align:left;">Period 1 (3:00)</th>
+          <th style="padding:4px 8px;text-align:left;">Period 2 (3:00)</th>
+          <th style="padding:4px 8px;text-align:center;width:58px;">Final</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr style="border-bottom:1px solid #e2e8f0;">
+          <td style="padding:5px 8px;font-weight:700;color:#0f172a;white-space:nowrap;">
+            <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${escapeHtml(
+              brandCfg.gettHex
+            )};margin-right:6px;vertical-align:middle;"></span>${escapeHtml(b.wrestlerName)}
+          </td>
+          <td style="padding:5px 8px;font-family:monospace;color:#1e293b;">${renderCell(
+            periods[0].us,
+            1,
+            b.result === 'W'
+          )}</td>
+          <td style="padding:5px 8px;font-family:monospace;color:#1e293b;">${renderCell(
+            periods[1].us,
+            2,
+            b.result === 'W'
+          )}</td>
+          <td style="padding:5px 8px;text-align:center;font-family:monospace;font-weight:800;color:#002F6C;">${usFinal}</td>
+        </tr>
+        <tr>
+          <td style="padding:5px 8px;font-weight:700;color:#0f172a;white-space:nowrap;">
+            <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${escapeHtml(
+              brandCfg.oppHex
+            )};margin-right:6px;vertical-align:middle;"></span>${escapeHtml(b.opponentName)}
+          </td>
+          <td style="padding:5px 8px;font-family:monospace;color:#1e293b;">${renderCell(
+            periods[0].opp,
+            1,
+            b.result === 'L'
+          )}</td>
+          <td style="padding:5px 8px;font-family:monospace;color:#1e293b;">${renderCell(
+            periods[1].opp,
+            2,
+            b.result === 'L'
+          )}</td>
+          <td style="padding:5px 8px;text-align:center;font-family:monospace;font-weight:800;color:#334155;">${oppFinal}</td>
+        </tr>
+      </tbody>
+    </table>`;
+  };
+
+  const varsityRowsHtml = varsity
+    .map((b, idx) => {
+      runUs += Number(b.teamPtsFor || 0);
+      runOpp += Number(b.teamPtsAgainst || 0);
+      const rowBg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+      const isForfeit = String(b.method || '').toUpperCase() === 'FOR';
+      const summaryLine =
+        b.result === 'W'
+          ? `<strong>${escapeHtml(b.wrestlerName)}</strong> (GC) over ${escapeHtml(
+              b.opponentName
+            )} (${escapeHtml(oppCode)})`
+          : `<strong>${escapeHtml(b.opponentName)}</strong> (${escapeHtml(
+              oppCode
+            )}) over ${escapeHtml(b.wrestlerName)} (GC)`;
+
+      const leftRun = gettIsHome ? runOpp : runUs;
+      const rightRun = gettIsHome ? runUs : runOpp;
+
+      return `<tr style="background:${rowBg};border-bottom:1px solid #e2e8f0;">
+      <td style="padding:7px 6px 7px 10px;width:24px;text-align:center;color:#002F6C;font-size:11px;">${
+        isForfeit ? '' : '▾'
+      }</td>
+      <td style="padding:7px 10px;font-weight:800;color:#002F6C;white-space:nowrap;">${escapeHtml(
+        b.weight
+      )}</td>
+      <td style="padding:7px 10px;color:#0f172a;">
+        ${
+          isForfeit
+            ? `<div>${summaryLine}</div>`
+            : `<details>
+          <summary style="cursor:pointer;list-style:none;">${summaryLine}</summary>
+          <div style="margin-top:6px;">${renderPeriodSubtable(b)}</div>
+        </details>`
+        }
+      </td>
+      <td style="padding:7px 10px;font-family:monospace;font-weight:700;color:#002F6C;white-space:nowrap;">${escapeHtml(
+        b.scoreDetail
+      )}</td>
+      <td style="padding:7px 10px;text-align:center;font-weight:800;color:#0f172a;">${leftRun}</td>
+      <td style="padding:7px 10px;text-align:center;font-weight:800;color:#0f172a;">${rightRun}</td>
+    </tr>`;
+    })
+    .join('\n');
+
+  const exhSectionHtml =
+    exhibition.length > 0
+      ? `<table style="width:100%;border-collapse:collapse;margin-top:14px;font-family:Arial,sans-serif;font-size:13px;border:1px solid #cbd5e1;">
+  <thead>
+    <tr style="background:#1e293b;color:#ffffff;">
+      <th colspan="4" style="padding:8px 12px;text-align:left;font-size:13px;font-weight:800;">Extra / Exhibition Matches</th>
+    </tr>
+  </thead>
+  <tbody>
+${exhibition
+  .map((b, idx) => {
+    const rowBg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+    const isForfeit = String(b.method || '').toUpperCase() === 'FOR';
+    const summaryLine =
+      b.result === 'W'
+        ? `<strong>${escapeHtml(b.wrestlerName)}</strong> (GC) over ${escapeHtml(
+            b.opponentName
+          )} (${escapeHtml(oppCode)})`
+        : `<strong>${escapeHtml(b.opponentName)}</strong> (${escapeHtml(
+            oppCode
+          )}) over ${escapeHtml(b.wrestlerName)} (GC)`;
+    return `<tr style="background:${rowBg};border-bottom:1px solid #e2e8f0;">
+      <td style="padding:7px 6px 7px 10px;width:24px;text-align:center;color:#9f1239;font-size:11px;">${
+        isForfeit ? '' : '▾'
+      }</td>
+      <td style="padding:7px 10px;font-weight:800;color:#9f1239;width:64px;">*${escapeHtml(
+        b.weight
+      )}</td>
+      <td style="padding:7px 10px;color:#0f172a;">
+        ${
+          isForfeit
+            ? `<div>${summaryLine}</div>`
+            : `<details>
+          <summary style="cursor:pointer;list-style:none;">${summaryLine}</summary>
+          <div style="margin-top:6px;">${renderPeriodSubtable(b)}</div>
+        </details>`
+        }
+      </td>
+      <td style="padding:7px 10px;font-family:monospace;font-weight:700;color:#002F6C;width:130px;">${escapeHtml(
+        b.scoreDetail
+      )}</td>
+    </tr>`;
+  })
+  .join('\n')}
+  </tbody>
+</table>`
+      : '';
+
+  const gettLogoHtml = brandCfg.gettLogo
+    ? `<img src="${escapeHtml(
+        brandCfg.gettLogo
+      )}" alt="Gettysburg" style="height:46px;width:46px;object-fit:contain;display:block;margin:0 auto 6px auto;" />`
+    : '';
+  const oppLogoHtml = brandCfg.oppLogo
+    ? `<img src="${escapeHtml(
+        brandCfg.oppLogo
+      )}" alt="${escapeHtml(
+        oppName
+      )}" style="height:46px;width:46px;object-fit:contain;display:block;margin:0 auto 6px auto;" />`
+    : '';
+
+  const leftTeam = gettIsHome
+    ? { name: oppName, code: oppCode, score: oppScore, logoHtml: oppLogoHtml, color: '#334155' }
+    : { name: 'Gettysburg', code: 'GC', score: usScore, logoHtml: gettLogoHtml, color: '#002F6C' };
+  const rightTeam = gettIsHome
+    ? { name: 'Gettysburg', code: 'GC', score: usScore, logoHtml: gettLogoHtml, color: '#002F6C' }
+    : { name: oppName, code: oppCode, score: oppScore, logoHtml: oppLogoHtml, color: '#334155' };
+
+  const formattedDate = formatDisplayDateMDY(comp.date);
+  const metaLine = [formattedDate, comp.venue].filter(Boolean).join(' • ');
+
+  return `<div style="font-family:Arial,sans-serif;max-width:860px;">
+  ${
+    metaLine
+      ? `<div style="margin-bottom:10px;padding:9px 14px;background:#f1f5f9;border:1px solid #cbd5e1;border-left:4px solid #002F6C;border-radius:6px;font-size:15px;font-weight:800;color:#0f172a;">${escapeHtml(
+          metaLine
+        )}</div>`
+      : ''
