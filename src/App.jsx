@@ -2036,17 +2036,11 @@ export default function App() {
   const [inspectedAthlete, setInspectedAthlete] = useState(null);
   const [statusBanner, setStatusBanner] = useState('');
 
-  async function syncFirestore(forcePull = false) {
-    if (!firebaseServices.ready || !firebaseServices.auth || !firebaseServices.db) {
-      setCloudStatus('local');
-      setCloudSourceDetail('Local browser storage active');
-      return;
-    }
+  async function fetchFromFirebase() {
     setLoading(true);
     setCloudStatus('syncing');
     try {
-      await signInAnonymously(firebaseServices.auth).catch(() => {});
-      const dbRef = firebaseServices.db;
+      await signInAnonymously(auth).catch(() => {});
 
       const [seasonSnap, rosterSnap, compSnap, eventsSnap, boutsSnap] = await Promise.all([
         getDocs(collection(dbRef, SEASONS_COLLECTION)),
