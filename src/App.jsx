@@ -2104,11 +2104,8 @@ export default function App() {
   }
 
   useEffect(() => {
-    let unsub = () => {};
-    if (firebaseServices.auth) {
-      unsub = onAuthStateChanged(firebaseServices.auth, (u) => setUser(u || null));
-    }
-    syncFirestore(false);
+    const unsub = onAuthStateChanged(auth, (u) => setUser(u || null));
+    fetchFromFirebase();
     return () => unsub();
   }, []);
 
@@ -2176,37 +2173,6 @@ export default function App() {
     }
     return { totalDuals: duals.length, w, l, ccW, ccL };
   }, [seasonComps]);
-
-  async function safeSetDoc(colName, docId, payload) {
-    if (!firebaseServices.ready || !firebaseServices.db) return;
-    try {
-      await setDoc(doc(firebaseServices.db, colName, docId), payload, { merge: true });
-      setCloudStatus('synced');
-    } catch (err) {
-      console.warn(`[wwrest] Firestore write fallback (${colName}/${docId}):`, err?.message);
-    }
-  }
-
-  async function safeDeleteDoc(colName, docId) {
-    if (!firebaseServices.ready || !firebaseServices.db) return;
-    try {
-      await deleteDoc(doc(firebaseServices.db, colName, docId));
-    } catch (err) {
-      console.warn(`[wwrest] Firestore delete fallback (${colName}/${docId}):`, err?.message);
-    }
-  }
-
-  async function safeBatchCommit(buildFn) {
-    if (!firebaseServices.ready || !firebaseServices.db) return;
-    try {
-      const batch = writeBatch(firebaseServices.db);
-      buildFn(batch, firebaseServices.db);
-      await batch.commit();
-      setCloudStatus('synced');
-    } catch (err) {
-      console.warn('[wwrest] Firestore batch fallback:', err?.message);
-    }
-  }
 
   // --- Roster Mutations ---
   async function persistRosterItem(item) {
