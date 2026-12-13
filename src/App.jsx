@@ -2937,7 +2937,7 @@ export default function App() {
             {/* Cloud / Local Sync Status Button */}
             <button
               type="button"
-              onClick={() => syncFirestore(true)}
+              onClick={fetchFromFirebase}
               disabled={loading}
               title={`${cloudSourceDetail}${user?.uid ? ` • UID: ${user.uid}` : ''}`}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
