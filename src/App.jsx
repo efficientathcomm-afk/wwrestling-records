@@ -123,13 +123,6 @@ const DEFAULT_SEASONS = [
     tdPoints: 2,
     weightClasses: WEIGHT_CLASSES,
     isActive: true
-  },
-  {
-    seasonId: '2025-26',
-    label: '2025-26',
-    tdPoints: 2,
-    weightClasses: WEIGHT_CLASSES,
-    isActive: false
   }
 ];
 
