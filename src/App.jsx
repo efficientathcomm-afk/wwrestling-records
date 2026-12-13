@@ -5111,6 +5111,15 @@ function SeasonCareerCompilerSection({
     const byAth = new Map();
 
     for (const b of scopedBouts) {
+      const rawNameClean = String(b.wrestlerName || '').trim().toLowerCase();
+      if (
+        rawNameClean === 'forfeit' ||
+        rawNameClean === 'unknown' ||
+        b.athleteId === 'wrestler_forfeit'
+      ) {
+        continue;
+      }
+
       const key = b.athleteId || slugifyId('wrestler', b.wrestlerName);
       if (!byAth.has(key)) {
         const profile = rosterLookup.get(key);
@@ -5554,6 +5563,15 @@ function SeasonCareerCompilerSection({
       return map.get(key);
     };
 
+    const isTeamForfeitPlaceholder = (b) => {
+      const rawNameClean = String(b.wrestlerName || '').trim().toLowerCase();
+      return (
+        rawNameClean === 'forfeit' ||
+        rawNameClean === 'unknown' ||
+        b.athleteId === 'wrestler_forfeit'
+      );
+    };
+
     const ingestBoutIntoProfile = (rec, b) => {
       rec.bouts.push(b);
       const wt = String(b.weight || '');
@@ -5600,9 +5618,11 @@ function SeasonCareerCompilerSection({
     };
 
     for (const b of seasonAllBouts) {
+      if (isTeamForfeitPlaceholder(b)) continue;
       ingestBoutIntoProfile(ensureProfile(seasonAthMap, b), b);
     }
     for (const b of careerAllBouts) {
+      if (isTeamForfeitPlaceholder(b)) continue;
       ingestBoutIntoProfile(ensureProfile(careerAthMap, b), b);
     }
 
@@ -9665,6 +9685,15 @@ function RecordBookSection({
     const groups = new Map();
 
     for (const b of filteredBouts) {
+      const rawNameClean = String(b.wrestlerName || '').trim().toLowerCase();
+      if (
+        rawNameClean === 'forfeit' ||
+        rawNameClean === 'unknown' ||
+        b.athleteId === 'wrestler_forfeit'
+      ) {
+        continue;
+      }
+
       const athId = b.athleteId || slugifyId('wrestler', b.wrestlerName);
       const key = recordTab === 'season' ? `${athId}__${b.seasonId}` : athId;
       if (!groups.has(key)) {
@@ -9810,6 +9839,14 @@ function RecordBookSection({
     const map = new Map();
     for (const b of allBouts) {
       if (String(b.method || '').toUpperCase() === 'BYE' || b.result === 'BYE') continue;
+      const rawNameClean = String(b.wrestlerName || '').trim().toLowerCase();
+      if (
+        rawNameClean === 'forfeit' ||
+        rawNameClean === 'unknown' ||
+        b.athleteId === 'wrestler_forfeit'
+      ) {
+        continue;
+      }
       const id = b.athleteId || slugifyId('wrestler', b.wrestlerName);
       if (!map.has(id)) {
         const prof = rosterLookup.get(id);
