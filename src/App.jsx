@@ -735,10 +735,10 @@ function parseFloWrestlingTournamentCsv(rawText, { targetSchool = 'Gettysburg', 
         loserScore: parsedOutcome.loserScore,
         durationSec: parsedOutcome.durationSec,
         isExhibition: false,
-        td: 0,
-        rv: 0,
-        esc: 0,
-        nf: 0
+        pts1: 0,
+        pts2: 0,
+        pts4: 0,
+        pts5: 0
       });
     };
 
@@ -1022,10 +1022,10 @@ function parseTrackWrestlingTournamentSummary(rawText, { targetSchool = 'Gettysb
         loserScore: parsedOutcome.loserScore,
         durationSec: parsedOutcome.durationSec,
         isExhibition: false,
-        td: 0,
-        rv: 0,
-        esc: 0,
-        nf: 0
+        pts1: 0,
+        pts2: 0,
+        pts4: 0,
+        pts5: 0
       });
     };
 
@@ -1093,27 +1093,30 @@ function parseTrackWrestlingTournamentSummary(rawText, { targetSchool = 'Gettysb
 // 2B. TRACKWRESTLING DUAL PRINT SCORE SHEET PARSER
 // ============================================================================
 function extractScoringTelemetry(lines) {
-  let td = 0;
-  let rv = 0;
-  let esc = 0;
-  let nf = 0;
+  let pts1 = 0;
+  let pts2 = 0;
+  let pts4 = 0;
+  let pts5 = 0;
   for (const line of lines) {
     const tokens = line.trim().split(/\s+/);
     for (const tok of tokens) {
-      if (/^Td\d+$/i.test(tok)) td++;
-      else if (/^R\d+$/i.test(tok)) rv++;
-      else if (/^E\d+$/i.test(tok)) esc++;
-      else if (/^N\d+$/i.test(tok)) nf++;
+      const m = tok.match(/^(?:Td|N|R|E|P|C|SW|\+)?([1245])$/i);
+      if (m) {
+        const val = Number(m[1]);
+        if (val === 1) pts1++;
+        else if (val === 2) pts2++;
+        else if (val === 4) pts4++;
+        else if (val === 5) pts5++;
+      }
     }
   }
-  return { td, rv, esc, nf };
+  return { pts1, pts2, pts4, pts5 };
 }
 
 function parsePeriodByPeriodSequence(scoringLines, gettIsTop) {
   const periods = [
     { period: 1, us: [], opp: [] },
-    { period: 2, us: [], opp: [] },
-    { period: 3, us: [], opp: [] }
+    { period: 2, us: [], opp: [] }
   ];
   let currentPeriod = 1;
   let periodHasActions = false;
@@ -1156,8 +1159,8 @@ function parsePeriodByPeriodSequence(scoringLines, gettIsTop) {
     }
 
     const allLineTokens = [...leftTokens, ...rightTokens];
-    const isChoiceMarker = allLineTokens.some((t) => /^(Bot|Top|Neu|Def)$/i.test(t));
-    if (isChoiceMarker && periodHasActions && currentPeriod < 3) {
+    const isPeriodBreak = allLineTokens.some((t) => /^(P2|Per\.?\s*2|2nd|Break)$/i.test(t));
+    if (isPeriodBreak && periodHasActions && currentPeriod < 2) {
       currentPeriod++;
       periodHasActions = false;
     }
@@ -1168,7 +1171,7 @@ function parsePeriodByPeriodSequence(scoringLines, gettIsTop) {
     if (usTokens.length || oppTokens.length) {
       periods[currentPeriod - 1].us.push(...usTokens);
       periods[currentPeriod - 1].opp.push(...oppTokens);
-      if (allLineTokens.some((t) => /^(Td\d+|R\d+|E\d+|N\d+|P\d+|SW|Ca|RT)$/i.test(t))) {
+      if (allLineTokens.some((t) => /^(?:Td|N|R|E|P|C|SW|\+)?[1245]$/i.test(t))) {
         periodHasActions = true;
       }
     }
@@ -1186,10 +1189,10 @@ function parseTrackDualResultLine(resLine) {
   const scorePart = scoreMatch ? scoreMatch[1].replace(/\s+/g, '') : '';
   const [wPts, lPts] = scorePart ? scorePart.split('-').map(Number) : [null, null];
 
-  if (/^For\.?$/i.test(s)) {
+  if (/^(For\.?|VFO)$/i.test(s)) {
     return { method: 'FOR', scoreDetail: 'FOR', winnerScore: null, loserScore: null, durationSec: null };
   }
-  if (/^(Fall|F|Pin)\b/i.test(s)) {
+  if (/^(Fall|F|Pin|VFA)\b/i.test(s)) {
     return {
       method: 'FALL',
       scoreDetail: timeStr ? `FALL ${timeStr}` : 'FALL',
@@ -1198,7 +1201,7 @@ function parseTrackDualResultLine(resLine) {
       durationSec
     };
   }
-  if (/^TF\b/i.test(s)) {
+  if (/^(TF|VSU1?)\b/i.test(s)) {
     const label = [scorePart, timeStr].filter(Boolean).join(' ');
     return {
       method: 'TF',
@@ -1208,16 +1211,7 @@ function parseTrackDualResultLine(resLine) {
       durationSec
     };
   }
-  if (/^MD\b/i.test(s)) {
-    return {
-      method: 'MD',
-      scoreDetail: scorePart ? `MD ${scorePart}` : 'MD',
-      winnerScore: wPts,
-      loserScore: lPts,
-      durationSec: null
-    };
-  }
-  if (/^Dec\b/i.test(s)) {
+  if (/^(Dec|VPO1?)\b/i.test(s)) {
     return {
       method: 'DEC',
       scoreDetail: scorePart ? `DEC ${scorePart}` : 'DEC',
@@ -1226,17 +1220,7 @@ function parseTrackDualResultLine(resLine) {
       durationSec: null
     };
   }
-  if (/^(SV-\d+|SV|TB-\d+|TB|UTB)\b/i.test(s)) {
-    const otCode = s.match(/^(SV-\d+|SV|TB-\d+|TB|UTB)/i)[1].toUpperCase();
-    return {
-      method: 'DEC',
-      scoreDetail: scorePart ? `DEC ${scorePart} ${otCode}` : `DEC ${otCode}`,
-      winnerScore: wPts,
-      loserScore: lPts,
-      durationSec: null
-    };
-  }
-  if (/^Inj\.?\b/i.test(s)) {
+  if (/^(Inj\.?|VIN)\b/i.test(s)) {
     return {
       method: 'INJ',
       scoreDetail: timeStr ? `INJ ${timeStr}` : 'INJ',
@@ -1254,7 +1238,7 @@ function parseTrackDualResultLine(resLine) {
       durationSec
     };
   }
-  if (/^DQ\b/i.test(s)) {
+  if (/^(DQ|DSQ)\b/i.test(s)) {
     return { method: 'DQ', scoreDetail: 'DQ', winnerScore: null, loserScore: null, durationSec: null };
   }
   return { method: 'DEC', scoreDetail: s, winnerScore: wPts, loserScore: lPts, durationSec };
@@ -1415,10 +1399,10 @@ function parseTrackDualScoreSheet(rawText, { allRoster = [], gettysburgSide = 'a
       durationSec: parsedRes.durationSec,
       teamPtsFor: wh.isExhibition ? 0 : ourTeamPts,
       teamPtsAgainst: wh.isExhibition ? 0 : oppTeamPts,
-      td: ourTelemetry.td,
-      rv: ourTelemetry.rv,
-      esc: ourTelemetry.esc,
-      nf: ourTelemetry.nf,
+      pts1: ourTelemetry.pts1,
+      pts2: ourTelemetry.pts2,
+      pts4: ourTelemetry.pts4,
+      pts5: ourTelemetry.pts5,
       periodLog
     });
   });
@@ -1561,7 +1545,7 @@ function evaluateWomensDualTiebreaker(
     const periods = Array.isArray(b.periodLog) ? b.periodLog : [];
     for (const p of periods) {
       for (const tok of p.us || []) {
-        const moveMatch = tok.match(/^(?:Td|N|P|R)?(\d+)$/i);
+        const moveMatch = tok.match(/^(?:Td|N|P|R|E|C|SW|\+)?([1245])$/i);
         const val = moveMatch ? Number(moveMatch[1]) : 0;
         if (val >= 2 && !dualFirstTwoPlusSide) dualFirstTwoPlusSide = 'us';
         if (val === 5) usFiveMoveCount++;
@@ -1569,7 +1553,7 @@ function evaluateWomensDualTiebreaker(
         else if (val === 2) usTwoMoveCount++;
       }
       for (const tok of p.opp || []) {
-        const moveMatch = tok.match(/^(?:Td|N|P|R)?(\d+)$/i);
+        const moveMatch = tok.match(/^(?:Td|N|P|R|E|C|SW|\+)?([1245])$/i);
         const val = moveMatch ? Number(moveMatch[1]) : 0;
         if (val >= 2 && !dualFirstTwoPlusSide) dualFirstTwoPlusSide = 'opp';
         if (val === 5) oppFiveMoveCount++;
@@ -1720,17 +1704,17 @@ function parsePlainTextDualBoxScore(rawText, { allRoster = [], opponentNameHint 
         durationSec: null,
         teamPtsFor: usWon ? pts : 0,
         teamPtsAgainst: usWon ? 0 : pts,
-        td: 0,
-        rv: 0,
-        esc: 0,
-        nf: 0,
+        pts1: 0,
+        pts2: 0,
+        pts4: 0,
+        pts5: 0,
         periodLog: []
       });
       continue;
     }
 
     const verbRegex =
-      /^(.+?)(?:\s*\(([^()]+)\))?\s+(pinned|fall|tech\.?\s*fall|tf|maj\.?\s*dec\.?|major\s+decision|md|dec\.?|decision|def\.?|over|inj\.?\s*def\.?|medical\s+forfeit|m\.?\s*for\.?|forfeit|for\.?|dq)\s+(.+?)(?:\s*\(([^()]+)\))?(?:(?:\s*[,;\-–]\s*|\s+\()([^()]+)\)?)?$/i;
+      /^(.+?)(?:\s*\(([^()]+)\))?\s+(pinned|fall|vfa|tech\.?\s*fall|tf|vsu1?|dec\.?|decision|vpo1?|def\.?|over|inj\.?\s*def\.?|vin|medical\s+forfeit|m\.?\s*for\.?|forfeit|for\.?|vfo|dq|dsq)\s+(.+?)(?:\s*\(([^()]+)\))?(?:(?:\s*[,;\-–]\s*|\s+\()([^()]+)\)?)?$/i;
     const m = rest.match(verbRegex);
     if (!m) continue;
 
@@ -1742,13 +1726,12 @@ function parsePlainTextDualBoxScore(rawText, { allRoster = [], opponentNameHint 
     const tailDetail = (m[6] || '').trim();
 
     let method = 'DEC';
-    if (rawVerb.startsWith('pin') || rawVerb === 'fall') method = 'FALL';
-    else if (rawVerb.startsWith('tech') || rawVerb === 'tf') method = 'TF';
-    else if (rawVerb.startsWith('maj') || rawVerb === 'md') method = 'MD';
-    else if (rawVerb.startsWith('inj')) method = 'INJ';
+    if (rawVerb.startsWith('pin') || rawVerb === 'fall' || rawVerb === 'vfa') method = 'FALL';
+    else if (rawVerb.startsWith('tech') || rawVerb === 'tf' || rawVerb.startsWith('vsu')) method = 'TF';
+    else if (rawVerb.startsWith('inj') || rawVerb === 'vin') method = 'INJ';
     else if (rawVerb.startsWith('m.') || rawVerb.startsWith('medical')) method = 'M-FOR';
-    else if (rawVerb.startsWith('for')) method = 'FOR';
-    else if (rawVerb === 'dq') method = 'DQ';
+    else if (rawVerb.startsWith('for') || rawVerb === 'vfo') method = 'FOR';
+    else if (rawVerb === 'dq' || rawVerb === 'dsq') method = 'DQ';
     else if (rawVerb === 'over' || rawVerb.startsWith('def')) {
       const parsedTail = parseTrackSummaryOutcomeParen(tailDetail);
       method = parsedTail.method;
@@ -1760,16 +1743,13 @@ function parsePlainTextDualBoxScore(rawText, { allRoster = [], opponentNameHint 
     const scoreMatch = tailDetail.match(/(\d+\s*-\s*\d+)/);
     const scorePart = scoreMatch ? scoreMatch[1].replace(/\s+/g, '') : '';
     const [wPts, lPts] = scorePart ? scorePart.split('-').map(Number) : [null, null];
-    const otMatch = tailDetail.match(/\b(SV-\d+|SV|TB-\d+|TB|UTB)\b/i);
-    const otSuffix = otMatch ? ` ${otMatch[1].toUpperCase()}` : '';
 
     let scoreDetail = method;
     if (method === 'FALL') scoreDetail = timeStr ? `FALL ${timeStr}` : 'FALL';
     else if (method === 'TF') {
       const lbl = [scorePart, timeStr].filter(Boolean).join(' ');
       scoreDetail = lbl ? `TF ${lbl}` : 'TF';
-    } else if (method === 'MD') scoreDetail = scorePart ? `MD ${scorePart}` : 'MD';
-    else if (method === 'DEC') scoreDetail = scorePart ? `DEC ${scorePart}${otSuffix}` : `DEC${otSuffix}`;
+    } else if (method === 'DEC') scoreDetail = scorePart ? `DEC ${scorePart}` : 'DEC';
     else if (method === 'FOR') scoreDetail = 'FOR';
     else if (method === 'M-FOR') scoreDetail = 'M FOR';
     else if (method === 'INJ') scoreDetail = timeStr ? `INJ ${timeStr}` : 'INJ';
@@ -1825,10 +1805,10 @@ function parsePlainTextDualBoxScore(rawText, { allRoster = [], opponentNameHint 
       durationSec,
       teamPtsFor: ptsFor,
       teamPtsAgainst: ptsAgainst,
-      td: 0,
-      rv: 0,
-      esc: 0,
-      nf: 0,
+      pts1: 0,
+      pts2: 0,
+      pts4: 0,
+      pts5: 0,
       periodLog: []
     });
   }
@@ -1857,8 +1837,8 @@ function parsePlainTextDualBoxScore(rawText, { allRoster = [], opponentNameHint 
 // 2C. TRACKWRESTLING TOURNAMENT PRINT SCORE SHEET ENRICHMENT PARSER
 // ============================================================================
 function extractDualColumnTelemetry(lines) {
-  const top = { td: 0, rv: 0, esc: 0, nf: 0 };
-  const bot = { td: 0, rv: 0, esc: 0, nf: 0 };
+  const top = { pts1: 0, pts2: 0, pts4: 0, pts5: 0 };
+  const bot = { pts1: 0, pts2: 0, pts4: 0, pts5: 0 };
 
   for (const rawLine of lines) {
     if (!rawLine || !rawLine.trim()) continue;
@@ -1877,10 +1857,14 @@ function extractDualColumnTelemetry(lines) {
 
       const tokens = seg.trim().split(/\s+/);
       for (const tok of tokens) {
-        if (/^Td\d+$/i.test(tok)) target.td++;
-        else if (/^R\d+$/i.test(tok)) target.rv++;
-        else if (/^E\d+$/i.test(tok)) target.esc++;
-        else if (/^N\d+$/i.test(tok)) target.nf++;
+        const m = tok.match(/^(?:Td|N|R|E|P|C|SW|\+)?([1245])$/i);
+        if (m) {
+          const val = Number(m[1]);
+          if (val === 1) target.pts1++;
+          else if (val === 2) target.pts2++;
+          else if (val === 4) target.pts4++;
+          else if (val === 5) target.pts5++;
+        }
       }
     });
   }
@@ -1960,7 +1944,7 @@ function parseTrackTournamentScoreSheet(rawText, { allRoster = [], existingEvent
 
       const defaultOutcome = isTop ? 'W' : 'L';
       const sideStats = isTop ? colTelemetry.top : colTelemetry.bot;
-      const totalActions = sideStats.td + sideStats.rv + sideStats.esc + sideStats.nf;
+      const totalActions = sideStats.pts1 + sideStats.pts2 + sideStats.pts4 + sideStats.pts5;
 
       parsedEntries.push({
         entryIndex: parsedEntries.length,
@@ -1973,10 +1957,10 @@ function parseTrackTournamentScoreSheet(rawText, { allRoster = [], existingEvent
         method: parsedRes.method,
         scoreDetail: parsedRes.scoreDetail,
         durationSec: parsedRes.durationSec,
-        td: totalActions > 0 ? sideStats.td : defaultOutcome === 'W' ? flatTelemetry.td : 0,
-        rv: totalActions > 0 ? sideStats.rv : defaultOutcome === 'W' ? flatTelemetry.rv : 0,
-        esc: totalActions > 0 ? sideStats.esc : defaultOutcome === 'W' ? flatTelemetry.esc : 0,
-        nf: totalActions > 0 ? sideStats.nf : defaultOutcome === 'W' ? flatTelemetry.nf : 0
+        pts1: totalActions > 0 ? sideStats.pts1 : defaultOutcome === 'W' ? flatTelemetry.pts1 : 0,
+        pts2: totalActions > 0 ? sideStats.pts2 : defaultOutcome === 'W' ? flatTelemetry.pts2 : 0,
+        pts4: totalActions > 0 ? sideStats.pts4 : defaultOutcome === 'W' ? flatTelemetry.pts4 : 0,
+        pts5: totalActions > 0 ? sideStats.pts5 : defaultOutcome === 'W' ? flatTelemetry.pts5 : 0
       });
     };
 
@@ -2847,10 +2831,10 @@ export default function App() {
       winnerScore: b.winnerScore,
       loserScore: b.loserScore,
       durationSec: b.durationSec,
-      td: b.td || 0,
-      rv: b.rv || 0,
-      esc: b.esc || 0,
-      nf: b.nf || 0,
+      pts1: b.pts1 || 0,
+      pts2: b.pts2 || 0,
+      pts4: b.pts4 || 0,
+      pts5: b.pts5 || 0,
       periodLog: Array.isArray(b.periodLog) ? b.periodLog : []
     }));
 
@@ -2906,10 +2890,10 @@ export default function App() {
     for (const pair of validPairs) {
       updatesById.set(pair.matchedBout.id, {
         ...pair.matchedBout,
-        td: pair.td,
-        rv: pair.rv,
-        esc: pair.esc,
-        nf: pair.nf,
+        pts1: pair.pts1 || 0,
+        pts2: pair.pts2 || 0,
+        pts4: pair.pts4 || 0,
+        pts5: pair.pts5 || 0,
         trackEnriched: true
       });
     }
@@ -2989,10 +2973,10 @@ export default function App() {
       durationSec: b.durationSec,
       teamPtsFor: b.teamPtsFor,
       teamPtsAgainst: b.teamPtsAgainst,
-      td: b.td || 0,
-      rv: b.rv || 0,
-      esc: b.esc || 0,
-      nf: b.nf || 0,
+      pts1: b.pts1 || 0,
+      pts2: b.pts2 || 0,
+      pts4: b.pts4 || 0,
+      pts5: b.pts5 || 0,
       periodLog: Array.isArray(b.periodLog) ? b.periodLog : []
     }));
 
@@ -3783,7 +3767,10 @@ function buildEnhancedDualSidearmHtml(comp, eventBouts, brandCfg) {
   let runOpp = 0;
 
   const normalizePeriodTokens = (tokens) =>
-    (tokens || []).map((t) => t.replace(/^Td(\d+)$/i, 'TD$1'));
+    (tokens || []).map((t) => {
+      const m = t.match(/^(?:Td|N|R|E|P|C|SW|\+)?([1245])$/i);
+      return m ? `+${m[1]}` : t;
+    });
 
   const getStoppageInfo = (b, periods) => {
     const method = String(b.method || '').toUpperCase();
@@ -3795,10 +3782,8 @@ function buildEnhancedDualSidearmHtml(comp, eventBouts, brandCfg) {
           ? `FALL ${timeStr}`
           : 'FALL'
         : timeStr || method;
-    let endPeriod = 3;
-    if (periods[2].us.length === 0 && periods[2].opp.length === 0) {
-      endPeriod = periods[1].us.length === 0 && periods[1].opp.length === 0 ? 1 : 2;
-    }
+    const endPeriod =
+      periods[1] && periods[1].us.length === 0 && periods[1].opp.length === 0 ? 1 : 2;
     return { label, endPeriod };
   };
 
@@ -3813,12 +3798,11 @@ function buildEnhancedDualSidearmHtml(comp, eventBouts, brandCfg) {
 
   const renderPeriodSubtable = (b) => {
     const periods =
-      Array.isArray(b.periodLog) && b.periodLog.length === 3
+      Array.isArray(b.periodLog) && b.periodLog.length >= 2
         ? b.periodLog
         : [
             { period: 1, us: [], opp: [] },
-            { period: 2, us: [], opp: [] },
-            { period: 3, us: [], opp: [] }
+            { period: 2, us: [], opp: [] }
           ];
     const stoppage = getStoppageInfo(b, periods);
     const { usFinal, oppFinal } = getBoutFinalScores(b);
@@ -3841,7 +3825,6 @@ function buildEnhancedDualSidearmHtml(comp, eventBouts, brandCfg) {
           <th style="padding:4px 8px;text-align:left;">Wrestler</th>
           <th style="padding:4px 8px;text-align:left;">Period 1</th>
           <th style="padding:4px 8px;text-align:left;">Period 2</th>
-          <th style="padding:4px 8px;text-align:left;">Period 3</th>
           <th style="padding:4px 8px;text-align:center;width:58px;">Final</th>
         </tr>
       </thead>
@@ -3862,11 +3845,6 @@ function buildEnhancedDualSidearmHtml(comp, eventBouts, brandCfg) {
             2,
             b.result === 'W'
           )}</td>
-          <td style="padding:5px 8px;font-family:monospace;color:#1e293b;">${renderCell(
-            periods[2].us,
-            3,
-            b.result === 'W'
-          )}</td>
           <td style="padding:5px 8px;text-align:center;font-family:monospace;font-weight:800;color:#3b0764;">${usFinal}</td>
         </tr>
         <tr>
@@ -3883,11 +3861,6 @@ function buildEnhancedDualSidearmHtml(comp, eventBouts, brandCfg) {
           <td style="padding:5px 8px;font-family:monospace;color:#1e293b;">${renderCell(
             periods[1].opp,
             2,
-            b.result === 'L'
-          )}</td>
-          <td style="padding:5px 8px;font-family:monospace;color:#1e293b;">${renderCell(
-            periods[2].opp,
-            3,
             b.result === 'L'
           )}</td>
           <td style="padding:5px 8px;text-align:center;font-family:monospace;font-weight:800;color:#334155;">${oppFinal}</td>
@@ -4483,21 +4456,20 @@ function EventBoxScoresSection({
           const gcBonusWins = dualData.varsity.filter(
             (b) =>
               b.result === 'W' &&
-              ['FALL', 'TF', 'MD'].includes(String(b.method || '').toUpperCase())
+              ['FALL', 'TF'].includes(String(b.method || '').toUpperCase())
           ).length;
-          const gcTdTotal = dualData.varsity.reduce((acc, b) => acc + Number(b.td || 0), 0);
-          const gcRevTotal = dualData.varsity.reduce((acc, b) => acc + Number(b.rv || 0), 0);
-          const gcEscTotal = dualData.varsity.reduce((acc, b) => acc + Number(b.esc || 0), 0);
-          const gcNfTotal = dualData.varsity.reduce((acc, b) => acc + Number(b.nf || 0), 0);
+          const gcPts1Total = dualData.varsity.reduce((acc, b) => acc + Number(b.pts1 || 0), 0);
+          const gcPts2Total = dualData.varsity.reduce((acc, b) => acc + Number(b.pts2 || 0), 0);
+          const gcPts4Total = dualData.varsity.reduce((acc, b) => acc + Number(b.pts4 || 0), 0);
+          const gcPts5Total = dualData.varsity.reduce((acc, b) => acc + Number(b.pts5 || 0), 0);
 
           const renderLivePeriodTable = (b) => {
             const periods =
-              Array.isArray(b.periodLog) && b.periodLog.length === 3
+              Array.isArray(b.periodLog) && b.periodLog.length >= 2
                 ? b.periodLog
                 : [
                     { period: 1, us: [], opp: [] },
-                    { period: 2, us: [], opp: [] },
-                    { period: 3, us: [], opp: [] }
+                    { period: 2, us: [], opp: [] }
                   ];
             const method = String(b.method || '').toUpperCase();
             const timeStr = formatDuration(b.durationSec);
@@ -4509,11 +4481,7 @@ function EventBoxScoresSection({
                   : 'FALL'
                 : timeStr || method;
             const endPeriod =
-              periods[2].us.length === 0 && periods[2].opp.length === 0
-                ? periods[1].us.length === 0 && periods[1].opp.length === 0
-                  ? 1
-                  : 2
-                : 3;
+              periods[1] && periods[1].us.length === 0 && periods[1].opp.length === 0 ? 1 : 2;
 
             const usFinal =
               b.winnerScore != null && b.loserScore != null
@@ -4529,7 +4497,10 @@ function EventBoxScoresSection({
                 : '—';
 
             const renderTokens = (tokens, pNum, isWinnerSide) => {
-              const norm = (tokens || []).map((t) => t.replace(/^Td(\d+)$/i, 'TD$1'));
+              const norm = (tokens || []).map((t) => {
+                const m = t.match(/^(?:Td|N|R|E|P|C|SW|\+)?([1245])$/i);
+                return m ? `+${m[1]}` : t;
+              });
               const showBadge = hasStoppage && endPeriod === pNum && isWinnerSide;
               return (
                 <>
@@ -4550,7 +4521,6 @@ function EventBoxScoresSection({
                     <th className="py-1.5 px-2.5 text-left">Wrestler</th>
                     <th className="py-1.5 px-2.5 text-left">Period 1</th>
                     <th className="py-1.5 px-2.5 text-left">Period 2</th>
-                    <th className="py-1.5 px-2.5 text-left">Period 3</th>
                     <th className="py-1.5 px-2.5 text-center w-16">Final</th>
                   </tr>
                 </thead>
@@ -4569,9 +4539,6 @@ function EventBoxScoresSection({
                     <td className="py-1.5 px-2.5 font-mono">
                       {renderTokens(periods[1].us, 2, b.result === 'W')}
                     </td>
-                    <td className="py-1.5 px-2.5 font-mono">
-                      {renderTokens(periods[2].us, 3, b.result === 'W')}
-                    </td>
                     <td className="py-1.5 px-2.5 text-center font-mono font-extrabold text-purple-950">
                       {usFinal}
                     </td>
@@ -4589,9 +4556,6 @@ function EventBoxScoresSection({
                     </td>
                     <td className="py-1.5 px-2.5 font-mono">
                       {renderTokens(periods[1].opp, 2, b.result === 'L')}
-                    </td>
-                    <td className="py-1.5 px-2.5 font-mono">
-                      {renderTokens(periods[2].opp, 3, b.result === 'L')}
                     </td>
                     <td className="py-1.5 px-2.5 text-center font-mono font-extrabold text-slate-700">
                       {oppFinal}
@@ -4660,10 +4624,10 @@ function EventBoxScoresSection({
                     <span className="font-extrabold text-slate-900">{gcBonusWins}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600 font-semibold">GC Telemetry:</span>
+                    <span className="text-slate-600 font-semibold">GC Scoring Moves:</span>
                     <span className="font-bold text-slate-800">
-                      {gcTdTotal} TD &bull; {gcRevTotal} Rev &bull; {gcEscTotal} Esc &bull;{' '}
-                      {gcNfTotal} NF
+                      {gcPts1Total} (+1) &bull; {gcPts2Total} (+2) &bull; {gcPts4Total} (+4) &bull;{' '}
+                      {gcPts5Total} (+5)
                     </span>
                   </div>
                 </div>
@@ -5029,15 +4993,14 @@ function buildSeasonStatsSidearmHtml(scopeLabel, rows, teamSummary) {
       }</td>
       <td style="padding:6px 8px;text-align:center;font-weight:700;">${r.falls}</td>
       <td style="padding:6px 8px;text-align:center;">${r.tf}</td>
-      <td style="padding:6px 8px;text-align:center;">${r.md}</td>
       <td style="padding:6px 8px;text-align:center;">${r.dec}</td>
       <td style="padding:6px 8px;text-align:center;font-weight:700;color:#047857;">${
         r.bonusPct
       }%</td>
-      <td style="padding:6px 8px;text-align:center;">${r.td}</td>
-      <td style="padding:6px 8px;text-align:center;">${r.rv}</td>
-      <td style="padding:6px 8px;text-align:center;">${r.esc}</td>
-      <td style="padding:6px 8px;text-align:center;">${r.nf}</td>
+      <td style="padding:6px 8px;text-align:center;">${r.pts1}</td>
+      <td style="padding:6px 8px;text-align:center;">${r.pts2}</td>
+      <td style="padding:6px 8px;text-align:center;">${r.pts4}</td>
+      <td style="padding:6px 8px;text-align:center;">${r.pts5}</td>
       <td style="padding:6px 8px;text-align:center;font-family:monospace;">${escapeHtml(
         r.fastestPinLabel || '—'
       )}</td>
@@ -5056,9 +5019,9 @@ function buildSeasonStatsSidearmHtml(scopeLabel, rows, teamSummary) {
     teamSummary.bonusPct
   }%) &bull; <strong>Falls:</strong> ${teamSummary.falls} &bull; <strong>TF:</strong> ${
     teamSummary.tf
-  } &bull; <strong>MD:</strong> ${teamSummary.md} &bull; <strong>Team Scoring:</strong> ${
-    teamSummary.td
-  } TD, ${teamSummary.rv} Rev, ${teamSummary.esc} Esc, ${teamSummary.nf} NF
+  } &bull; <strong>DEC:</strong> ${teamSummary.dec} &bull; <strong>Scoring Moves:</strong> ${
+    teamSummary.pts1
+  } (+1), ${teamSummary.pts2} (+2), ${teamSummary.pts4} (+4), ${teamSummary.pts5} (+5)
   </div>
   <table style="width:100%;border-collapse:collapse;font-size:12px;border:1px solid #cbd5e1;">
     <thead>
@@ -5070,13 +5033,12 @@ function buildSeasonStatsSidearmHtml(scopeLabel, rows, teamSummary) {
         <th style="padding:7px 8px;text-align:center;">Tourney</th>
         <th style="padding:7px 8px;text-align:center;">FALL</th>
         <th style="padding:7px 8px;text-align:center;">TF</th>
-        <th style="padding:7px 8px;text-align:center;">MD</th>
         <th style="padding:7px 8px;text-align:center;">DEC</th>
         <th style="padding:7px 8px;text-align:center;">Bonus%</th>
-        <th style="padding:7px 8px;text-align:center;">TD</th>
-        <th style="padding:7px 8px;text-align:center;">Rev</th>
-        <th style="padding:7px 8px;text-align:center;">Esc</th>
-        <th style="padding:7px 8px;text-align:center;">NF</th>
+        <th style="padding:7px 8px;text-align:center;">+1</th>
+        <th style="padding:7px 8px;text-align:center;">+2</th>
+        <th style="padding:7px 8px;text-align:center;">+4</th>
+        <th style="padding:7px 8px;text-align:center;">+5</th>
         <th style="padding:7px 8px;text-align:center;">Fast Pin</th>
       </tr>
     </thead>
@@ -5170,15 +5132,14 @@ function SeasonCareerCompilerSection({
           tourneyLosses: 0,
           falls: 0,
           tf: 0,
-          md: 0,
           dec: 0,
           otherWins: 0,
           pinDurations: [],
           winDurations: [],
-          td: 0,
-          rv: 0,
-          esc: 0,
-          nf: 0
+          pts1: 0,
+          pts2: 0,
+          pts4: 0,
+          pts5: 0
         });
       }
 
@@ -5197,18 +5158,16 @@ function SeasonCareerCompilerSection({
         if (b.eventType === 'dual') rec.dualWins++;
         else rec.tourneyWins++;
 
-        if (method === 'FALL' || method === 'F' || method === 'PIN') {
+        if (method === 'FALL' || method === 'F' || method === 'PIN' || method === 'VFA') {
           rec.falls++;
           if (dur != null) {
             rec.pinDurations.push(dur);
             rec.winDurations.push(dur);
           }
-        } else if (method === 'TF') {
+        } else if (method === 'TF' || method === 'VSU' || method === 'VSU1') {
           rec.tf++;
           if (dur != null) rec.winDurations.push(dur);
-        } else if (method === 'MD') {
-          rec.md++;
-        } else if (method === 'DEC') {
+        } else if (method === 'DEC' || method === 'VPO' || method === 'VPO1') {
           rec.dec++;
         } else {
           rec.otherWins++;
@@ -5219,10 +5178,10 @@ function SeasonCareerCompilerSection({
         else rec.tourneyLosses++;
       }
 
-      rec.td += Number(b.td || 0);
-      rec.rv += Number(b.rv || 0);
-      rec.esc += Number(b.esc || 0);
-      rec.nf += Number(b.nf || 0);
+      rec.pts1 += Number(b.pts1 || 0);
+      rec.pts2 += Number(b.pts2 || 0);
+      rec.pts4 += Number(b.pts4 || 0);
+      rec.pts5 += Number(b.pts5 || 0);
     }
 
     const q = searchQuery.trim().toLowerCase();
@@ -5231,7 +5190,7 @@ function SeasonCareerCompilerSection({
       .map((rec) => {
         const total = rec.wins + rec.losses;
         const winPct = total > 0 ? ((rec.wins / total) * 100).toFixed(1) : '0.0';
-        const bonusWins = rec.falls + rec.tf + rec.md;
+        const bonusWins = rec.falls + rec.tf;
         const bonusPct = rec.wins > 0 ? ((bonusWins / rec.wins) * 100).toFixed(1) : '0.0';
         const fastestPinSec =
           rec.pinDurations.length > 0 ? Math.min(...rec.pinDurations) : null;
@@ -5298,37 +5257,35 @@ function SeasonCareerCompilerSection({
     let losses = 0;
     let falls = 0;
     let tf = 0;
-    let md = 0;
     let dec = 0;
-    let td = 0;
-    let rv = 0;
-    let esc = 0;
-    let nf = 0;
+    let pts1 = 0;
+    let pts2 = 0;
+    let pts4 = 0;
+    let pts5 = 0;
     const pinDurations = [];
 
     for (const b of scopedBouts) {
       const m = String(b.method || '').toUpperCase();
       if (b.result === 'W') {
         wins++;
-        if (m === 'FALL' || m === 'F' || m === 'PIN') {
+        if (m === 'FALL' || m === 'F' || m === 'PIN' || m === 'VFA') {
           falls++;
           if (b.durationSec != null && Number(b.durationSec) > 0) {
             pinDurations.push(Number(b.durationSec));
           }
-        } else if (m === 'TF') tf++;
-        else if (m === 'MD') md++;
-        else if (m === 'DEC') dec++;
+        } else if (m === 'TF' || m === 'VSU' || m === 'VSU1') tf++;
+        else if (m === 'DEC' || m === 'VPO' || m === 'VPO1') dec++;
       } else if (b.result === 'L') {
         losses++;
       }
-      td += Number(b.td || 0);
-      rv += Number(b.rv || 0);
-      esc += Number(b.esc || 0);
-      nf += Number(b.nf || 0);
+      pts1 += Number(b.pts1 || 0);
+      pts2 += Number(b.pts2 || 0);
+      pts4 += Number(b.pts4 || 0);
+      pts5 += Number(b.pts5 || 0);
     }
 
     const total = wins + losses;
-    const bonusWins = falls + tf + md;
+    const bonusWins = falls + tf;
     const winPct = total > 0 ? ((wins / total) * 100).toFixed(1) : '0.0';
     const bonusPct = wins > 0 ? ((bonusWins / wins) * 100).toFixed(1) : '0.0';
     const fastestPin = pinDurations.length > 0 ? formatDuration(Math.min(...pinDurations)) : '—';
@@ -5358,7 +5315,7 @@ function SeasonCareerCompilerSection({
       const evW = evBouts.filter((b) => b.result === 'W').length;
       const evL = evBouts.filter((b) => b.result === 'L').length;
       const evBonus = evBouts.filter(
-        (b) => b.result === 'W' && ['FALL', 'TF', 'MD'].includes(String(b.method || '').toUpperCase())
+        (b) => b.result === 'W' && ['FALL', 'TF', 'VFA', 'VSU', 'VSU1'].includes(String(b.method || '').toUpperCase())
       ).length;
       if (
         c.eventType === 'dual' &&
@@ -5380,7 +5337,7 @@ function SeasonCareerCompilerSection({
         evW,
         evL,
         evBonus,
-        evTd: evBouts.reduce((acc, b) => acc + Number(b.td || 0), 0)
+        evPts2Plus: evBouts.reduce((acc, b) => acc + Number(b.pts2 || 0) + Number(b.pts4 || 0) + Number(b.pts5 || 0), 0)
       };
     });
 
@@ -5391,14 +5348,13 @@ function SeasonCareerCompilerSection({
       winPct,
       falls,
       tf,
-      md,
       dec,
       bonusWins,
       bonusPct,
-      td,
-      rv,
-      esc,
-      nf,
+      pts1,
+      pts2,
+      pts4,
+      pts5,
       fastestPin,
       avgPin,
       dualW,
@@ -5430,14 +5386,13 @@ function SeasonCareerCompilerSection({
       'Tourney',
       'FALL',
       'TF',
-      'MD',
       'DEC',
       'Bonus Wins',
       'Bonus%',
-      'TD',
-      'Rev',
-      'Esc',
-      'NF',
+      '+1',
+      '+2',
+      '+4',
+      '+5',
       'Avg Pin',
       'Fastest Pin'
     ];
@@ -5458,14 +5413,13 @@ function SeasonCareerCompilerSection({
           `${r.tourneyWins}-${r.tourneyLosses}`,
           r.falls,
           r.tf,
-          r.md,
           r.dec,
           r.bonusWins,
           `${r.bonusPct}%`,
-          r.td,
-          r.rv,
-          r.esc,
-          r.nf,
+          r.pts1,
+          r.pts2,
+          r.pts4,
+          r.pts5,
           r.avgPinLabel || '',
           r.fastestPinLabel || ''
         ]
@@ -6010,19 +5964,18 @@ function SeasonCareerCompilerSection({
         <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
           <div className="text-[10px] font-bold uppercase text-slate-500">Win Method Split</div>
           <div className="text-sm font-extrabold text-slate-900 mt-1">
-            {teamSummary.falls}F &bull; {teamSummary.tf}TF &bull; {teamSummary.md}MD &bull;{' '}
-            {teamSummary.dec}D
+            {teamSummary.falls}F &bull; {teamSummary.tf}TF &bull; {teamSummary.dec}D
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5">Pins / Techs / Majors</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">Falls / Techs / Decisions</div>
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-sm">
-          <div className="text-[10px] font-bold uppercase text-slate-500">Team Telemetry</div>
+          <div className="text-[10px] font-bold uppercase text-slate-500">Scoring Moves</div>
           <div className="text-sm font-extrabold text-slate-900 mt-1">
-            {teamSummary.td} TD &bull; {teamSummary.nf} NF
+            {teamSummary.pts1} (+1) &bull; {teamSummary.pts2} (+2)
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
-            {teamSummary.rv} Rev &bull; {teamSummary.esc} Esc
+            {teamSummary.pts4} (+4) &bull; {teamSummary.pts5} (+5)
           </div>
         </div>
 
@@ -6110,12 +6063,6 @@ function SeasonCareerCompilerSection({
                     TF
                   </th>
                   <th
-                    onClick={() => toggleSort('md')}
-                    className="py-2.5 px-2 text-center cursor-pointer hover:text-amber-300"
-                  >
-                    MD
-                  </th>
-                  <th
                     onClick={() => toggleSort('dec')}
                     className="py-2.5 px-2 text-center cursor-pointer hover:text-amber-300"
                   >
@@ -6128,28 +6075,28 @@ function SeasonCareerCompilerSection({
                     Bonus%
                   </th>
                   <th
-                    onClick={() => toggleSort('td')}
+                    onClick={() => toggleSort('pts1')}
                     className="py-2.5 px-2 text-center cursor-pointer hover:text-amber-300"
                   >
-                    TD
+                    +1
                   </th>
                   <th
-                    onClick={() => toggleSort('rv')}
+                    onClick={() => toggleSort('pts2')}
                     className="py-2.5 px-2 text-center cursor-pointer hover:text-amber-300"
                   >
-                    Rev
+                    +2
                   </th>
                   <th
-                    onClick={() => toggleSort('esc')}
+                    onClick={() => toggleSort('pts4')}
                     className="py-2.5 px-2 text-center cursor-pointer hover:text-amber-300"
                   >
-                    Esc
+                    +4
                   </th>
                   <th
-                    onClick={() => toggleSort('nf')}
+                    onClick={() => toggleSort('pts5')}
                     className="py-2.5 px-2 text-center cursor-pointer hover:text-amber-300"
                   >
-                    NF
+                    +5
                   </th>
                   <th
                     onClick={() => toggleSort('avgPin')}
@@ -6168,7 +6115,7 @@ function SeasonCareerCompilerSection({
               <tbody className="divide-y divide-slate-200">
                 {compiledWrestlers.length === 0 ? (
                   <tr>
-                    <td colSpan={18} className="py-8 text-center text-slate-500">
+                    <td colSpan={17} className="py-8 text-center text-slate-500">
                       No bouts match the selected season/filters yet.
                     </td>
                   </tr>
@@ -6219,15 +6166,14 @@ function SeasonCareerCompilerSection({
                             {r.falls}
                           </td>
                           <td className="py-2.5 px-2 text-center text-slate-700">{r.tf}</td>
-                          <td className="py-2.5 px-2 text-center text-slate-700">{r.md}</td>
                           <td className="py-2.5 px-2 text-center text-slate-700">{r.dec}</td>
                           <td className="py-2.5 px-2 text-center font-bold text-emerald-700">
                             {r.bonusPct}%
                           </td>
-                          <td className="py-2.5 px-2 text-center text-slate-700">{r.td}</td>
-                          <td className="py-2.5 px-2 text-center text-slate-700">{r.rv}</td>
-                          <td className="py-2.5 px-2 text-center text-slate-700">{r.esc}</td>
-                          <td className="py-2.5 px-2 text-center text-slate-700">{r.nf}</td>
+                          <td className="py-2.5 px-2 text-center text-slate-700">{r.pts1}</td>
+                          <td className="py-2.5 px-2 text-center text-slate-700">{r.pts2}</td>
+                          <td className="py-2.5 px-2 text-center text-slate-700">{r.pts4}</td>
+                          <td className="py-2.5 px-2 text-center text-slate-700">{r.pts5}</td>
                           <td className="py-2.5 px-2 text-center font-mono text-slate-700">
                             {r.avgPinLabel || '—'}
                           </td>
@@ -6238,7 +6184,7 @@ function SeasonCareerCompilerSection({
 
                         {isOpen && (
                           <tr className="bg-slate-50">
-                            <td colSpan={18} className="px-4 py-3">
+                            <td colSpan={17} className="px-4 py-3">
                               <div className="border border-slate-300 rounded-lg overflow-hidden bg-white">
                                 <div className="bg-slate-700 text-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider flex justify-between">
                                   <span>
@@ -6259,10 +6205,10 @@ function SeasonCareerCompilerSection({
                                       <th className="py-1.5 px-2.5 text-left">Opponent</th>
                                       <th className="py-1.5 px-2 text-center">W/L</th>
                                       <th className="py-1.5 px-2.5 text-left">Result</th>
-                                      <th className="py-1.5 px-2 text-center">TD</th>
-                                      <th className="py-1.5 px-2 text-center">R</th>
-                                      <th className="py-1.5 px-2 text-center">E</th>
-                                      <th className="py-1.5 px-2 text-center">NF</th>
+                                      <th className="py-1.5 px-2 text-center">+1</th>
+                                      <th className="py-1.5 px-2 text-center">+2</th>
+                                      <th className="py-1.5 px-2 text-center">+4</th>
+                                      <th className="py-1.5 px-2 text-center">+5</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-100">
@@ -6308,10 +6254,10 @@ function SeasonCareerCompilerSection({
                                         <td className="py-1.5 px-2.5 font-mono font-bold text-purple-950">
                                           {b.scoreDetail}
                                         </td>
-                                        <td className="py-1.5 px-2 text-center">{b.td || 0}</td>
-                                        <td className="py-1.5 px-2 text-center">{b.rv || 0}</td>
-                                        <td className="py-1.5 px-2 text-center">{b.esc || 0}</td>
-                                        <td className="py-1.5 px-2 text-center">{b.nf || 0}</td>
+                                        <td className="py-1.5 px-2 text-center">{b.pts1 || 0}</td>
+                                        <td className="py-1.5 px-2 text-center">{b.pts2 || 0}</td>
+                                        <td className="py-1.5 px-2 text-center">{b.pts4 || 0}</td>
+                                        <td className="py-1.5 px-2 text-center">{b.pts5 || 0}</td>
                                       </tr>
                                     ))}
                                   </tbody>
@@ -6339,7 +6285,7 @@ function SeasonCareerCompilerSection({
                 <th className="py-2.5 px-3 text-center">Team Score / Finish</th>
                 <th className="py-2.5 px-2 text-center">GC Bouts</th>
                 <th className="py-2.5 px-2 text-center">Bonus Wins</th>
-                <th className="py-2.5 px-2 text-center">GC TD</th>
+                <th className="py-2.5 px-2 text-center">2+ Pt Moves</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -6372,7 +6318,7 @@ function SeasonCareerCompilerSection({
                       {ev.evW}-{ev.evL}
                     </td>
                     <td className="py-2.5 px-2 text-center">{ev.evBonus}</td>
-                    <td className="py-2.5 px-2 text-center">{ev.evTd}</td>
+                    <td className="py-2.5 px-2 text-center">{ev.evPts2Plus}</td>
                   </tr>
                 ))
               )}
@@ -9012,10 +8958,10 @@ function MatchIngestionSection({
                           <th className="py-2 px-3 text-left">Opponent</th>
                           <th className="py-2 px-2 text-center">Res</th>
                           <th className="py-2 px-3 text-left">Score / Method</th>
-                          <th className="py-2 px-2 text-center">TD</th>
-                          <th className="py-2 px-2 text-center">R</th>
-                          <th className="py-2 px-2 text-center">E</th>
-                          <th className="py-2 px-2 text-center">NF</th>
+                          <th className="py-2 px-2 text-center">+1</th>
+                          <th className="py-2 px-2 text-center">+2</th>
+                          <th className="py-2 px-2 text-center">+4</th>
+                          <th className="py-2 px-2 text-center">+5</th>
                           <th className="py-2 px-2 text-center">Team</th>
                         </tr>
                       </thead>
@@ -9053,10 +8999,10 @@ function MatchIngestionSection({
                             <td className="py-2 px-3 font-semibold text-slate-800 whitespace-nowrap">
                               {b.scoreDetail}
                             </td>
-                            <td className="py-2 px-2 text-center text-slate-700">{b.td}</td>
-                            <td className="py-2 px-2 text-center text-slate-700">{b.rv}</td>
-                            <td className="py-2 px-2 text-center text-slate-700">{b.esc}</td>
-                            <td className="py-2 px-2 text-center text-slate-700">{b.nf}</td>
+                            <td className="py-2 px-2 text-center text-slate-700">{b.pts1}</td>
+                            <td className="py-2 px-2 text-center text-slate-700">{b.pts2}</td>
+                            <td className="py-2 px-2 text-center text-slate-700">{b.pts4}</td>
+                            <td className="py-2 px-2 text-center text-slate-700">{b.pts5}</td>
                             <td className="py-2 px-2 text-center font-bold text-slate-700 whitespace-nowrap">
                               {b.isExhibition ? '0-0' : `${b.teamPtsFor}-${b.teamPtsAgainst}`}
                             </td>
@@ -9080,10 +9026,10 @@ function MatchIngestionSection({
                           <th className="py-2 px-3 text-left">Opponent</th>
                           <th className="py-2 px-2 text-center">Res</th>
                           <th className="py-2 px-3 text-left">Result</th>
-                          <th className="py-2 px-2 text-center">TD</th>
-                          <th className="py-2 px-2 text-center">R</th>
-                          <th className="py-2 px-2 text-center">E</th>
-                          <th className="py-2 px-2 text-center">NF</th>
+                          <th className="py-2 px-2 text-center">+1</th>
+                          <th className="py-2 px-2 text-center">+2</th>
+                          <th className="py-2 px-2 text-center">+4</th>
+                          <th className="py-2 px-2 text-center">+5</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -9101,10 +9047,10 @@ function MatchIngestionSection({
                               <td className="py-2 px-3 text-slate-700">{b.opponentName}</td>
                               <td className="py-2 px-2 text-center font-extrabold">{b.result}</td>
                               <td className="py-2 px-3 font-semibold">{b.scoreDetail}</td>
-                              <td className="py-2 px-2 text-center">{b.td || 0}</td>
-                              <td className="py-2 px-2 text-center">{b.rv || 0}</td>
-                              <td className="py-2 px-2 text-center">{b.esc || 0}</td>
-                              <td className="py-2 px-2 text-center">{b.nf || 0}</td>
+                              <td className="py-2 px-2 text-center">{b.pts1 || 0}</td>
+                              <td className="py-2 px-2 text-center">{b.pts2 || 0}</td>
+                              <td className="py-2 px-2 text-center">{b.pts4 || 0}</td>
+                              <td className="py-2 px-2 text-center">{b.pts5 || 0}</td>
                             </tr>
                           ))}
                       </tbody>
@@ -9293,14 +9239,13 @@ function MatchIngestionSection({
                   2. Enrich with Track Score Sheet
                 </h2>
                 <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">
-                  TD / R / E / NF
+                  +1 / +2 / +4 / +5
                 </span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">
                 Paste the TrackWrestling Print Score Sheet for{' '}
-                <strong>{activeComp?.name || 'this tournament'}</strong> to attach Takedowns,
-                Reversals, Escapes, and Nearfalls onto your saved tournament bouts (
-                {savedEventBouts.length} saved).
+                <strong>{activeComp?.name || 'this tournament'}</strong> to attach +1, +2, +4, and
+                +5 scoring moves onto your saved tournament bouts ({savedEventBouts.length} saved).
               </p>
 
               <label htmlFor="ingest-track-tourney-raw" className="sr-only">
@@ -9318,7 +9263,7 @@ function MatchIngestionSection({
                 disabled={!savedEventBouts.length}
                 placeholder={
                   savedEventBouts.length
-                    ? 'Paste TrackWrestling Tournament Print Score Sheet (Weight, Wrestlers, Period 1, Choice 1, Period 2, Choice 2, Period 3, Overtime..., Result)...'
+                    ? 'Paste TrackWrestling Tournament Print Score Sheet (Weight, Wrestlers, Period 1, Period 2, Result)...'
                     : 'Save Step 1 tournament bouts first to enable Track Score Sheet merging.'
                 }
                 className="w-full rounded-md border border-slate-300 px-2.5 py-2 text-[11px] font-mono whitespace-pre overflow-x-auto disabled:bg-slate-100"
@@ -9369,8 +9314,8 @@ function MatchIngestionSection({
                               <div className="text-[11px] font-bold text-slate-900">
                                 {entry.weight} lbs: {entry.wrestlerName} vs. {entry.opponentName}{' '}
                                 <span className="text-slate-500 font-normal">
-                                  ({entry.scoreDetail} &bull; TD:{entry.td} R:{entry.rv} E:{entry.esc}{' '}
-                                  NF:{entry.nf})
+                                  ({entry.scoreDetail} &bull; +1:{entry.pts1} +2:{entry.pts2} +4:
+                                  {entry.pts4} +5:{entry.pts5})
                                 </span>
                               </div>
                               <label htmlFor={`unmatched-pair-${entry.entryIndex}`} className="sr-only">
@@ -9419,7 +9364,7 @@ function MatchIngestionSection({
               >
                 {enrichingTrack
                   ? 'Merging Scoring Telemetry...'
-                  : `Merge TD/R/E/NF onto ${
+                  : `Merge +1/+2/+4/+5 onto ${
                       parsedTrackTourneyPreview?.matchedCount || 0
                     } Saved Bouts`}
               </button>
@@ -9554,10 +9499,10 @@ function MatchIngestionSection({
                         <th className="py-2 px-3 text-left">Opponent</th>
                         <th className="py-2 px-2 text-center">Res</th>
                         <th className="py-2 px-3 text-left">Result Detail</th>
-                        <th className="py-2 px-2 text-center">TD</th>
-                        <th className="py-2 px-2 text-center">R</th>
-                        <th className="py-2 px-2 text-center">E</th>
-                        <th className="py-2 px-2 text-center">NF</th>
+                        <th className="py-2 px-2 text-center">+1</th>
+                        <th className="py-2 px-2 text-center">+2</th>
+                        <th className="py-2 px-2 text-center">+4</th>
+                        <th className="py-2 px-2 text-center">+5</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -9582,10 +9527,10 @@ function MatchIngestionSection({
                             </td>
                             <td className="py-2 px-2 text-center font-extrabold">{b.result}</td>
                             <td className="py-2 px-3 font-semibold">{b.scoreDetail}</td>
-                            <td className="py-2 px-2 text-center text-slate-700">{b.td || 0}</td>
-                            <td className="py-2 px-2 text-center text-slate-700">{b.rv || 0}</td>
-                            <td className="py-2 px-2 text-center text-slate-700">{b.esc || 0}</td>
-                            <td className="py-2 px-2 text-center text-slate-700">{b.nf || 0}</td>
+                            <td className="py-2 px-2 text-center text-slate-700">{b.pts1 || 0}</td>
+                            <td className="py-2 px-2 text-center text-slate-700">{b.pts2 || 0}</td>
+                            <td className="py-2 px-2 text-center text-slate-700">{b.pts4 || 0}</td>
+                            <td className="py-2 px-2 text-center text-slate-700">{b.pts5 || 0}</td>
                           </tr>
                         ))}
                     </tbody>
@@ -9749,14 +9694,15 @@ function RecordBookSection({
       const m = String(b.method || '').toUpperCase();
       if (b.result === 'W') {
         g.wins++;
-        if (m === 'FALL' || m === 'F' || m === 'PIN') g.falls++;
-        else if (m === 'TF') g.tf++;
-        else if (m === 'MD') g.md++;
+        if (m === 'FALL' || m === 'F' || m === 'PIN' || m === 'VFA') g.falls++;
+        else if (m === 'TF' || m === 'VSU' || m === 'VSU1') g.tf++;
       } else if (b.result === 'L') {
         g.losses++;
       }
-      g.td += Number(b.td || 0);
-      g.nf += Number(b.nf || 0);
+      g.pts1 += Number(b.pts1 || 0);
+      g.pts2 += Number(b.pts2 || 0);
+      g.pts4 += Number(b.pts4 || 0);
+      g.pts5 += Number(b.pts5 || 0);
     }
 
     const entries = Array.from(groups.values()).map((g) => {
@@ -9782,7 +9728,8 @@ function RecordBookSection({
 
       const total = g.wins + g.losses;
       const winPctNum = total > 0 ? (g.wins / total) * 100 : 0;
-      const bonus = g.falls + g.tf + g.md;
+      const bonus = g.falls + g.tf;
+      const pts2Plus = g.pts2 + g.pts4 + g.pts5;
       const weightsLabel = Array.from(g.weightsSet)
         .sort((a, b) => Number(a) - Number(b))
         .join('/');
@@ -9793,6 +9740,7 @@ function RecordBookSection({
         winPctNum,
         winPctStr: `${winPctNum.toFixed(1)}%`,
         bonus,
+        pts2Plus,
         maxStreak,
         streakSpan,
         weightsLabel: weightsLabel || '—',
@@ -9847,13 +9795,15 @@ function RecordBookSection({
       if (category === 'falls') return b.falls - a.falls || b.wins - a.wins;
       if (category === 'bonus') return b.bonus - a.bonus || b.wins - a.wins;
       if (category === 'tf') return b.tf - a.tf || b.wins - a.wins;
-      if (category === 'md') return b.md - a.md || b.wins - a.wins;
-      if (category === 'td') return b.td - a.td || b.wins - a.wins;
+      if (category === 'pts2Plus') return b.pts2Plus - a.pts2Plus || b.wins - a.wins;
+      if (category === 'pts4Plus') return b.pts4 + b.pts5 - (a.pts4 + a.pts5) || b.wins - a.wins;
       if (category === 'streak') return b.maxStreak - a.maxStreak || b.wins - a.wins;
       return b.wins - a.wins;
     });
 
-    return qualified.slice(0, 50).map((item, idx) => ({ ...item, rank: idx + 1 }));
+    return qualified
+      .slice(0, 50)
+      .map((item, idx) => ({ ...item, pts4Plus: item.pts4 + item.pts5, rank: idx + 1 }));
   }, [filteredBouts, recordTab, category, minBouts, rosterLookup]);
 
   const athletesWithBouts = useMemo(() => {
@@ -9894,37 +9844,35 @@ function RecordBookSection({
     let l = 0;
     let falls = 0;
     let tf = 0;
-    let md = 0;
-    let td = 0;
-    let rv = 0;
-    let esc = 0;
-    let nf = 0;
+    let pts1 = 0;
+    let pts2 = 0;
+    let pts4 = 0;
+    let pts5 = 0;
     for (const b of sorted) {
       const m = String(b.method || '').toUpperCase();
       if (b.result === 'W') {
         w++;
-        if (m === 'FALL' || m === 'F' || m === 'PIN') falls++;
-        else if (m === 'TF') tf++;
-        else if (m === 'MD') md++;
+        if (m === 'FALL' || m === 'F' || m === 'PIN' || m === 'VFA') falls++;
+        else if (m === 'TF' || m === 'VSU' || m === 'VSU1') tf++;
       } else if (b.result === 'L') {
         l++;
       }
-      td += Number(b.td || 0);
-      rv += Number(b.rv || 0);
-      esc += Number(b.esc || 0);
-      nf += Number(b.nf || 0);
+      pts1 += Number(b.pts1 || 0);
+      pts2 += Number(b.pts2 || 0);
+      pts4 += Number(b.pts4 || 0);
+      pts5 += Number(b.pts5 || 0);
     }
-    return { sorted, w, l, falls, tf, md, td, rv, esc, nf };
+    return { sorted, w, l, falls, tf, pts1, pts2, pts4, pts5 };
   }, [activeHistoryAthlete]);
 
   const categoryLabels = {
     wins: 'Most Victories',
     winPct: 'Highest Winning Percentage',
     falls: 'Most Falls (Pins)',
-    bonus: 'Most Bonus-Point Wins (Fall/TF/MD)',
-    tf: 'Most Technical Falls',
-    md: 'Most Major Decisions',
-    td: 'Most Takedowns',
+    bonus: 'Most Bonus-Point Wins (Fall/TF)',
+    tf: 'Most Technical Falls (VSU)',
+    pts2Plus: 'Most 2+ Point Moves (+2/+4/+5)',
+    pts4Plus: 'Most 4 & 5-Point Moves (+4/+5)',
     streak: 'Longest Consecutive Win Streak',
     fastestPin: 'Fastest Falls (Pins)'
   };
@@ -9975,8 +9923,8 @@ function RecordBookSection({
       falls: { key: 'falls', label: 'Falls' },
       bonus: { key: 'bonus', label: 'Bonus' },
       tf: { key: 'tf', label: 'TF' },
-      md: { key: 'md', label: 'MD' },
-      td: { key: 'td', label: 'Takedowns' },
+      pts2Plus: { key: 'pts2Plus', label: '2+ Pt Moves' },
+      pts4Plus: { key: 'pts4Plus', label: '4 & 5-Pt Moves' },
       streak: { key: 'maxStreak', label: 'Win Streak' }
     };
     const mainCol = statColMap[category] || statColMap.wins;
@@ -10209,10 +10157,10 @@ function RecordBookSection({
                       ? 'Bonus Wins'
                       : category === 'tf'
                       ? 'Tech Falls'
-                      : category === 'md'
-                      ? 'Majors'
-                      : category === 'td'
-                      ? 'Takedowns'
+                      : category === 'pts2Plus'
+                      ? '2+ Pt Moves'
+                      : category === 'pts4Plus'
+                      ? '4 & 5-Pt Moves'
                       : 'Win Streak'}
                   </th>
                   {category === 'streak' && (
@@ -10255,10 +10203,10 @@ function RecordBookSection({
                           ? row.bonus
                           : category === 'tf'
                           ? row.tf
-                          : category === 'md'
-                          ? row.md
-                          : category === 'td'
-                          ? row.td
+                          : category === 'pts2Plus'
+                          ? row.pts2Plus
+                          : category === 'pts4Plus'
+                          ? row.pts4Plus
                           : row.maxStreak}
                       </td>
                       {category === 'streak' && (
@@ -10340,13 +10288,12 @@ function RecordBookSection({
                     <h3 className="text-base font-extrabold">{activeHistoryAthlete.name}</h3>
                     <p className="text-xs text-purple-200">
                       Career Record: <strong>{historySummary.w}-{historySummary.l}</strong> &bull;{' '}
-                      {historySummary.falls} Falls &bull; {historySummary.tf} TF &bull;{' '}
-                      {historySummary.md} MD
+                      {historySummary.falls} Falls &bull; {historySummary.tf} TF
                     </p>
                   </div>
                   <div className="text-xs font-bold bg-black/30 px-3 py-1.5 rounded-lg text-amber-300">
-                    {historySummary.td} TD &bull; {historySummary.rv} Rev &bull;{' '}
-                    {historySummary.esc} Esc &bull; {historySummary.nf} NF
+                    {historySummary.pts1} (+1) &bull; {historySummary.pts2} (+2) &bull;{' '}
+                    {historySummary.pts4} (+4) &bull; {historySummary.pts5} (+5)
                   </div>
                 </div>
 
