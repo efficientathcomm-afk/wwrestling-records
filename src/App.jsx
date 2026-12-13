@@ -496,6 +496,9 @@ function getRoundSortOrder(roundName) {
   if (champRdMatch) {
     return 10 + Math.min(Number(champRdMatch[1]), 6) * 6;
   }
+  if (/(?:cons\.?|consi\.?|consolation)\s*(?:round|rd\.?)\s*2\b/i.test(r)) {
+    return 46;
+  }
   const consRdMatch = r.match(/(?:cons\.?|consolation|wrestleback)\s*(?:round|rd\.?)\s*(\d+)/i);
   if (consRdMatch) {
     return 13 + Math.min(Number(consRdMatch[1]), 6) * 6;
@@ -505,7 +508,6 @@ function getRoundSortOrder(roundName) {
   if (r === 'round 2' || r === 'rd 2') return 22;
   if (r.includes('quarter') && !r.includes('cons')) return 40;
   if (r.includes('quarter') && r.includes('cons')) return 44;
-  if (/(?:cons\.?|consi\.?|consolation)\s*(?:round|rd\.?)\s*2\b/i.test(r)) return 46;
   if (r.includes('semi') && !r.includes('cons')) return 50;
   if (r.includes('cons. semi') || r.includes('consolation semi')) return 64;
 
