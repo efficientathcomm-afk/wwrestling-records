@@ -58,13 +58,13 @@ function renderLucideIcon(IconComp, className = 'h-4 w-4') {
 // 0. FIREBASE INITIALIZATION & CONSTANTS (wwrest-records)
 // ============================================================================
 const firebaseConfig = {
-  apiKey: 'AIzaSyBIbV-7zLBnhVvcP9pCKJXUEprUHUtI5xU',
-  authDomain: 'wwrest-records.firebaseapp.com',
-  projectId: 'wwrest-records',
-  storageBucket: 'wwrest-records.firebasestorage.app',
-  messagingSenderId: '234105750337',
-  appId: '1:234105750337:web:ba3c026176fcc3e7b3d7c0',
-  measurementId: 'G-HGE2PMXP7X'
+  apiKey: "AIzaSyCBZvYky6PQMylACf3cPFj7vQ-u15vfNbE",
+  authDomain: "wwrestling-records.firebaseapp.com",
+  projectId: "wwrestling-records",
+  storageBucket: "wwrestling-records.firebasestorage.app",
+  messagingSenderId: "251875623450",
+  appId: "1:251875623450:web:33390a6450f486e4b187a3",
+  measurementId: "G-V5F2CNGQLR"
 };
 
 const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
