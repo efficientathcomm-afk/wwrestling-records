@@ -2374,8 +2374,8 @@ export default function App() {
         const updatedSeries = { ...existing, aliases: updatedAliases };
         const nextSeriesList = [...eventSeries.filter((s) => s.id !== existing.id), updatedSeries];
         setEventSeries(nextSeriesList);
-        writeLocalJson(LS_KEYS.events, nextSeriesList);
-        await safeSetDoc(EVENTS_COLLECTION, existing.id, updatedSeries);
+        localStorage.setItem(LS_KEYS.events, JSON.stringify(nextSeriesList));
+        await setDoc(doc(db, EVENTS_COLLECTION, existing.id), updatedSeries, { merge: true });
         return updatedSeries;
       }
     }
@@ -2394,8 +2394,8 @@ export default function App() {
       String(a.title || '').localeCompare(String(b.title || ''))
     );
     setEventSeries(nextSeriesList);
-    writeLocalJson(LS_KEYS.events, nextSeriesList);
-    await safeSetDoc(EVENTS_COLLECTION, id, created);
+    localStorage.setItem(LS_KEYS.events, JSON.stringify(nextSeriesList));
+    await setDoc(doc(db, EVENTS_COLLECTION, id), created, { merge: true });
     return created;
   }
 
@@ -2428,9 +2428,15 @@ export default function App() {
       compareEventsChronological
     );
     setCompetitions(next);
-    writeLocalJson(LS_KEYS.comps, next);
-    await safeSetDoc(COMP_COLLECTION, id, payload);
-    setStatusBanner(`Saved "${payload.name}" (Series: ${series.title}).`);
+    localStorage.setItem(LS_KEYS.comps, JSON.stringify(next));
+    try {
+      await setDoc(doc(db, COMP_COLLECTION, id), payload, { merge: true });
+      setCloudStatus('synced');
+      setStatusBanner(`Saved "${payload.name}" (Series: ${series.title}).`);
+    } catch (err) {
+      console.error('[mwrest] Competition write error:', err);
+      setCloudStatus('error');
+    }
   }
 
   async function reorderSameDayCompetition(compId, direction) {
@@ -2658,9 +2664,14 @@ export default function App() {
       (b.seasonId || '').localeCompare(a.seasonId || '')
     );
     setSeasons(next);
-    writeLocalJson(LS_KEYS.seasons, next);
-    await safeSetDoc(SEASONS_COLLECTION, id, payload);
-    setStatusBanner(`Saved season ${payload.label}.`);
+    localStorage.setItem(LS_KEYS.seasons, JSON.stringify(next));
+    try {
+      await setDoc(doc(db, SEASONS_COLLECTION, id), payload, { merge: true });
+      setCloudStatus('synced');
+      setStatusBanner(`Saved season ${payload.label}.`);
+    } catch (err) {
+      console.error('[mwrest] Season write error:', err);
+    }
   }
 
   // --- Phase 2: Save FloWrestling Tournament CSV Bouts ---
