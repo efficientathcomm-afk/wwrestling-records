@@ -123,6 +123,13 @@ const DEFAULT_SEASONS = [
     tdPoints: 2,
     weightClasses: WEIGHT_CLASSES,
     isActive: true
+  },
+  {
+    seasonId: '2025-26',
+    label: '2025-26',
+    tdPoints: 2,
+    weightClasses: WEIGHT_CLASSES,
+    isActive: false
   }
 ];
 
@@ -450,22 +457,66 @@ function parseDelimitedRows(rawText) {
 }
 
 function getRoundSortOrder(roundName) {
-  const r = String(roundName || '').toLowerCase();
-  if (r.includes('pigtail') || r.includes('prelim')) return 5;
-  if (r.includes('champ. round 1') || r.includes('champ. rd 1') || r === 'round 1' || r === 'rd 1') return 10;
-  if (r.includes('cons. round 1') || r.includes('cons. rd 1')) return 15;
-  if (r.includes('champ. round 2') || r.includes('champ. rd 2') || r === 'round 2' || r === 'rd 2') return 20;
-  if (r.includes('cons. round 2') || r.includes('cons. rd 2')) return 25;
-  if (r.includes('quarter')) return 30;
-  if (r.includes('cons. round 3') || r.includes('cons. rd 3')) return 35;
-  if (r.includes('cons. round 4') || r.includes('cons. rd 4')) return 40;
+  const r = String(roundName || '').toLowerCase().trim();
+  if (!r) return 50;
+
+  // Pool / Round Robin stages (e.g., "Pool A - Round 1", "Round Robin 2", "RR Rd 1")
+  const poolMatch = r.match(/(?:pool(?:\s+[a-z0-9]+)?|round\s*robin|rr)[^0-9]*(\d+)?/i);
+  if (poolMatch) {
+    const poolNum = poolMatch[1] ? Math.min(Number(poolMatch[1]), 8) : 1;
+    return poolNum;
+  }
+
+  if (r.includes('pigtail') || r.includes('prelim')) return 9;
+
+  // Championship bracket progression (Round of 64 -> 32 -> 16 -> Quarters -> Semis -> Finals)
+  const roundOfMatch = r.match(/round\s+of\s+(\d+)/i);
+  if (roundOfMatch) {
+    const size = Number(roundOfMatch[1]);
+    if (size >= 64) return 10;
+    if (size === 32) return 20;
+    if (size === 16) return 30;
+    return 35;
+  }
+
+  // Consolation bracket progression ("Consi of 32 #1/#2", "Consi of 16 #1/#2", "Consi of 8 #1/#2", "Consi of 4")
+  const consiOfMatch = r.match(/consi(?:olation)?\s+of\s+(\d+)(?:\s*#(\d+))?/i);
+  if (consiOfMatch) {
+    const bracketSize = Number(consiOfMatch[1]);
+    const subStep = consiOfMatch[2] ? Math.max(0, Number(consiOfMatch[2]) - 1) : 0;
+    if (bracketSize >= 32) return 24 + subStep * 4;
+    if (bracketSize === 16) return 34 + subStep * 4;
+    if (bracketSize === 8) return 54 + subStep * 4;
+    if (bracketSize === 4) return 64 + subStep * 2;
+    return 45 + subStep * 2;
+  }
+
+  // Explicit numbered championship & consolation rounds
+  const champRdMatch = r.match(/(?:champ\.?|championship)\s*(?:round|rd\.?)\s*(\d+)/i);
+  if (champRdMatch) {
+    return 10 + Math.min(Number(champRdMatch[1]), 6) * 6;
+  }
+  const consRdMatch = r.match(/(?:cons\.?|consolation|wrestleback)\s*(?:round|rd\.?)\s*(\d+)/i);
+  if (consRdMatch) {
+    return 13 + Math.min(Number(consRdMatch[1]), 6) * 6;
+  }
+
+  if (r === 'round 1' || r === 'rd 1') return 10;
+  if (r === 'round 2' || r === 'rd 2') return 22;
+  if (r.includes('quarter') && !r.includes('cons')) return 40;
+  if (r.includes('quarter') && r.includes('cons')) return 44;
   if (r.includes('semi') && !r.includes('cons')) return 50;
-  if (r.includes('cons. round 5') || r.includes('cons. rd 5')) return 55;
-  if (r.includes('cons. semi')) return 60;
+  if (r.includes('cons. semi') || r.includes('consolation semi')) return 64;
+
+  // Placement matches ordered by place (7th -> 5th -> 3rd -> 1st/Final)
   if (r.includes('7th')) return 70;
   if (r.includes('5th')) return 75;
   if (r.includes('3rd')) return 80;
-  if (r.includes('1st') || r.includes('final')) return 90;
+  if (r.includes('2nd')) return 85;
+  if (r.includes('1st') || r === 'final' || r === 'finals' || r.includes('championship match')) {
+    return 90;
+  }
+
   return 45;
 }
 
@@ -503,7 +554,7 @@ function parseFloScoreAndTime(rawResult, rawWinType) {
       durationSec: null
     };
   }
-  if (wt === 'F' || wt === 'FALL' || wt === 'PIN') {
+  if (wt === 'F' || wt === 'FALL' || wt === 'PIN' || wt === 'VFA') {
     return {
       method: 'FALL',
       scoreDetail: timeStr ? `FALL ${timeStr}` : 'FALL',
@@ -512,7 +563,7 @@ function parseFloScoreAndTime(rawResult, rawWinType) {
       durationSec
     };
   }
-  if (wt === 'TF' || wt === 'TECH' || wt === 'TF-1.5') {
+  if (wt === 'TF' || wt === 'TECH' || wt === 'TF-1.5' || wt === 'VSU' || wt === 'VSU1') {
     const label = [scorePart, timeStr].filter(Boolean).join(' ');
     return {
       method: 'TF',
@@ -531,7 +582,7 @@ function parseFloScoreAndTime(rawResult, rawWinType) {
       durationSec: null
     };
   }
-  if (wt === 'DEC' || wt === 'D') {
+  if (wt === 'DEC' || wt === 'D' || wt === 'VPO' || wt === 'VPO1') {
     return {
       method: 'DEC',
       scoreDetail: scorePart ? `DEC ${scorePart}${otSuffix}` : `DEC${otSuffix}`,
@@ -543,10 +594,10 @@ function parseFloScoreAndTime(rawResult, rawWinType) {
   if (wt === 'M FOR' || wt === 'MFOR' || wt === 'MFF') {
     return { method: 'M-FOR', scoreDetail: 'M FOR', winnerScore: null, loserScore: null, durationSec: null };
   }
-  if (wt === 'FOR' || wt === 'FF') {
+  if (wt === 'FOR' || wt === 'FF' || wt === 'VFO') {
     return { method: 'FOR', scoreDetail: 'FOR', winnerScore: null, loserScore: null, durationSec: null };
   }
-  if (wt === 'DEF' || wt === 'INJ') {
+  if (wt === 'DEF' || wt === 'INJ' || wt === 'VIN') {
     return {
       method: 'DEF',
       scoreDetail: timeStr ? `DEF ${timeStr}` : 'DEF',
@@ -555,7 +606,7 @@ function parseFloScoreAndTime(rawResult, rawWinType) {
       durationSec
     };
   }
-  if (wt === 'DQ') {
+  if (wt === 'DQ' || wt === 'DSQ') {
     return { method: 'DQ', scoreDetail: 'DQ', winnerScore: null, loserScore: null, durationSec: null };
   }
 
