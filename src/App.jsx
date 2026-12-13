@@ -2202,9 +2202,16 @@ export default function App() {
     };
     const next = [...roster.filter((r) => r.id !== id), payload];
     setRoster(next);
-    writeLocalJson(LS_KEYS.roster, next);
-    await safeSetDoc(ROSTER_COLLECTION, id, payload);
-    setStatusBanner(`Saved ${payload.name} to ${selectedSeason} roster.`);
+    localStorage.setItem(LS_KEYS.roster, JSON.stringify(next));
+    try {
+      await setDoc(doc(db, ROSTER_COLLECTION, id), payload, { merge: true });
+      setCloudStatus('synced');
+      setStatusBanner(`Saved ${payload.name} to ${ROSTER_COLLECTION}.`);
+    } catch (err) {
+      console.error('[mwrest] Roster write error:', err);
+      setCloudStatus('error');
+      setStatusBanner(`Error saving ${payload.name}: ${err?.message}`);
+    }
   }
 
   async function commitParsedRosterRows(rowsToCommit) {
