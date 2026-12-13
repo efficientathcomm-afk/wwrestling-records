@@ -2043,19 +2043,19 @@ export default function App() {
       await signInAnonymously(auth).catch(() => {});
 
       const [seasonSnap, rosterSnap, compSnap, eventsSnap, boutsSnap] = await Promise.all([
-        getDocs(collection(dbRef, SEASONS_COLLECTION)),
-        getDocs(collection(dbRef, ROSTER_COLLECTION)),
-        getDocs(collection(dbRef, COMP_COLLECTION)),
-        getDocs(collection(dbRef, EVENTS_COLLECTION)),
-        getDocs(collection(dbRef, BOUTS_COLLECTION))
+        getDocs(collection(db, SEASONS_COLLECTION)),
+        getDocs(collection(db, ROSTER_COLLECTION)),
+        getDocs(collection(db, COMP_COLLECTION)),
+        getDocs(collection(db, EVENTS_COLLECTION)),
+        getDocs(collection(db, BOUTS_COLLECTION))
       ]);
 
       let loadedSeasons = seasonSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
       if (!loadedSeasons.length) {
         loadedSeasons = DEFAULT_SEASONS;
-        const batch = writeBatch(dbRef);
+        const batch = writeBatch(db);
         DEFAULT_SEASONS.forEach((s) => {
-          batch.set(doc(dbRef, SEASONS_COLLECTION, s.seasonId), s, { merge: true });
+          batch.set(doc(db, SEASONS_COLLECTION, s.seasonId), s, { merge: true });
         });
         await batch.commit();
       } else {
@@ -2256,12 +2256,12 @@ export default function App() {
     setRoster(nextRoster);
     writeLocalJson(LS_KEYS.roster, nextRoster);
 
-    await safeBatchCommit((batch, dbRef) => {
+    await safeBatchCommit((batch, db) => {
       for (const row of rowsToCommit) {
         const targetId = row.linkToAthleteId || slugifyId('wrestler', row.name);
         const updated = map.get(targetId);
         if (updated) {
-          batch.set(doc(dbRef, ROSTER_COLLECTION, targetId), updated, { merge: true });
+          batch.set(doc(db, ROSTER_COLLECTION, targetId), updated, { merge: true });
         }
       }
     });
@@ -2298,11 +2298,11 @@ export default function App() {
     setRoster(nextRoster);
     writeLocalJson(LS_KEYS.roster, nextRoster);
 
-    await safeBatchCommit((batch, dbRef) => {
+    await safeBatchCommit((batch, db) => {
       for (const id of selectedIds) {
         const updated = map.get(id);
         if (updated) {
-          batch.set(doc(dbRef, ROSTER_COLLECTION, id), updated, { merge: true });
+          batch.set(doc(db, ROSTER_COLLECTION, id), updated, { merge: true });
         }
       }
     });
@@ -2341,9 +2341,9 @@ export default function App() {
     setRoster(nextRoster);
     writeLocalJson(LS_KEYS.roster, nextRoster);
 
-    await safeBatchCommit((batch, dbRef) => {
-      batch.set(doc(dbRef, ROSTER_COLLECTION, primaryId), merged, { merge: true });
-      batch.delete(doc(dbRef, ROSTER_COLLECTION, duplicateId));
+    await safeBatchCommit((batch, db) => {
+      batch.set(doc(db, ROSTER_COLLECTION, primaryId), merged, { merge: true });
+      batch.delete(doc(db, ROSTER_COLLECTION, duplicateId));
     });
 
     setStatusBanner(`Merged "${dup.name}" into "${primary.name}".`);
@@ -2461,14 +2461,14 @@ export default function App() {
     writeLocalJson(LS_KEYS.comps, nextComps);
     writeLocalJson(LS_KEYS.bouts, nextBouts);
 
-    await safeBatchCommit((batch, dbRef) => {
+    await safeBatchCommit((batch, db) => {
       reordered.forEach((item, i) => {
-        batch.set(doc(dbRef, COMP_COLLECTION, item.id), { eventOrder: i + 1 }, { merge: true });
+        batch.set(doc(db, COMP_COLLECTION, item.id), { eventOrder: i + 1 }, { merge: true });
       });
       bouts.forEach((b) => {
         if (updatedMap.has(b.competitionId)) {
           batch.set(
-            doc(dbRef, BOUTS_COLLECTION, b.id),
+            doc(db, BOUTS_COLLECTION, b.id),
             { eventOrder: updatedMap.get(b.competitionId).eventOrder },
             { merge: true }
           );
@@ -2579,9 +2579,9 @@ export default function App() {
     writeLocalJson(LS_KEYS.events, nextSeries);
     writeLocalJson(LS_KEYS.comps, nextComps);
 
-    await safeBatchCommit((batch, dbRef) => {
-      nextSeries.forEach((s) => batch.set(doc(dbRef, EVENTS_COLLECTION, s.id), s, { merge: true }));
-      nextComps.forEach((c) => batch.set(doc(dbRef, COMP_COLLECTION, c.id), c, { merge: true }));
+    await safeBatchCommit((batch, db) => {
+      nextSeries.forEach((s) => batch.set(doc(db, EVENTS_COLLECTION, s.id), s, { merge: true }));
+      nextComps.forEach((c) => batch.set(doc(db, COMP_COLLECTION, c.id), c, { merge: true }));
     });
 
     setStatusBanner(`Imported ${rowsToCommit.length} schedule events into ${selectedSeason}.`);
@@ -2617,12 +2617,12 @@ export default function App() {
     writeLocalJson(LS_KEYS.events, nextSeries);
     writeLocalJson(LS_KEYS.comps, updatedComps);
 
-    await safeBatchCommit((batch, dbRef) => {
-      batch.set(doc(dbRef, EVENTS_COLLECTION, primaryId), merged, { merge: true });
-      batch.delete(doc(dbRef, EVENTS_COLLECTION, duplicateId));
+    await safeBatchCommit((batch, db) => {
+      batch.set(doc(db, EVENTS_COLLECTION, primaryId), merged, { merge: true });
+      batch.delete(doc(db, EVENTS_COLLECTION, duplicateId));
       updatedComps.forEach((c) => {
         if (c.canonicalEventId === primaryId) {
-          batch.set(doc(dbRef, COMP_COLLECTION, c.id), c, { merge: true });
+          batch.set(doc(db, COMP_COLLECTION, c.id), c, { merge: true });
         }
       });
     });
@@ -2723,12 +2723,12 @@ export default function App() {
     writeLocalJson(LS_KEYS.bouts, nextBouts);
     writeLocalJson(LS_KEYS.comps, nextComps);
 
-    await safeBatchCommit((batch, dbRef) => {
-      priorForEvent.forEach((old) => batch.delete(doc(dbRef, BOUTS_COLLECTION, old.id)));
+    await safeBatchCommit((batch, db) => {
+      priorForEvent.forEach((old) => batch.delete(doc(db, BOUTS_COLLECTION, old.id)));
       createdBouts.forEach((docObj) =>
-        batch.set(doc(dbRef, BOUTS_COLLECTION, docObj.id), docObj, { merge: true })
+        batch.set(doc(db, BOUTS_COLLECTION, docObj.id), docObj, { merge: true })
       );
-      batch.set(doc(dbRef, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+      batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
     });
 
     setStatusBanner(
@@ -2768,11 +2768,11 @@ export default function App() {
     writeLocalJson(LS_KEYS.bouts, nextBouts);
     writeLocalJson(LS_KEYS.comps, nextComps);
 
-    await safeBatchCommit((batch, dbRef) => {
+    await safeBatchCommit((batch, db) => {
       updatesById.forEach((docObj, id) =>
-        batch.set(doc(dbRef, BOUTS_COLLECTION, id), docObj, { merge: true })
+        batch.set(doc(db, BOUTS_COLLECTION, id), docObj, { merge: true })
       );
-      batch.set(doc(dbRef, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+      batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
     });
 
     setStatusBanner(
@@ -2855,12 +2855,12 @@ export default function App() {
     writeLocalJson(LS_KEYS.bouts, nextBouts);
     writeLocalJson(LS_KEYS.comps, nextComps);
 
-    await safeBatchCommit((batch, dbRef) => {
-      priorForDual.forEach((old) => batch.delete(doc(dbRef, BOUTS_COLLECTION, old.id)));
+    await safeBatchCommit((batch, db) => {
+      priorForDual.forEach((old) => batch.delete(doc(db, BOUTS_COLLECTION, old.id)));
       createdBouts.forEach((docObj) =>
-        batch.set(doc(dbRef, BOUTS_COLLECTION, docObj.id), docObj, { merge: true })
+        batch.set(doc(db, BOUTS_COLLECTION, docObj.id), docObj, { merge: true })
       );
-      batch.set(doc(dbRef, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+      batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
     });
 
     setStatusBanner(
