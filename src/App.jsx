@@ -42,10 +42,6 @@ import {
 // ============================================================================
 // SAFE ICON RENDERER
 // ============================================================================
-/**
- * Safely renders Lucide icon components or React elements without throwing
- * when passed UMD/ESM object exports or elements.
- */
 function renderLucideIcon(IconComp, className = 'h-4 w-4') {
   if (!IconComp) return null;
   if (React.isValidElement(IconComp)) {
@@ -80,6 +76,32 @@ const COMP_COLLECTION = 'master_competitions';
 const EVENTS_COLLECTION = 'master_events';
 const SEASONS_COLLECTION = 'master_seasons';
 const BOUTS_COLLECTION = 'master_bouts';
+
+/**
+ * Safely writes a single Firestore document after attempting anonymous sign-in.
+ */
+async function safeSetDoc(collectionName, docId, payload) {
+  await signInAnonymously(auth).catch(() => {});
+  await setDoc(doc(db, collectionName, docId), payload, { merge: true });
+}
+
+/**
+ * Safely commits a batched Firestore operation after attempting anonymous sign-in.
+ */
+async function safeBatchCommit(buildFn) {
+  await signInAnonymously(auth).catch(() => {});
+  const batch = writeBatch(db);
+  buildFn(batch, db);
+  await batch.commit();
+}
+
+/**
+ * Safely deletes a Firestore document after attempting anonymous sign-in.
+ */
+async function safeDeleteDoc(collectionName, docId) {
+  await signInAnonymously(auth).catch(() => {});
+  await deleteDoc(doc(db, collectionName, docId));
+}
 
 const WEIGHT_CLASSES = ['103', '110', '117', '124', '131', '138', '145', '160', '180', '207'];
 const DEFAULT_SEASON = '2026-27';
@@ -1404,13 +1426,6 @@ function parseTrackDualScoreSheet(rawText, { allRoster = [], gettysburgSide = 'a
 // ============================================================================
 // 2B-2. WOMEN'S DUAL TEAM SCORING & SECTION 3.21 TIEBREAKER
 // ============================================================================
-/**
- * Computes women's dual team points for a victory given the winner's and loser's
- * match points (where available):
- * - Fall / Forfeit / Injury Default / DQ = 5 pts
- * - Technical Fall = 4 pts (0 allowed) or 4-1 (points allowed)
- * - Decision = 3 pts (0 allowed) or 3-1 (points allowed)
- */
 function computeWomensDualPointsForBout(bout) {
   const m = String(bout?.method || '').toUpperCase();
   if (['FALL', 'F', 'PIN', 'FOR', 'M-FOR', 'DEF', 'INJ', 'DQ'].includes(m)) {
@@ -2036,19 +2051,34 @@ export default function App() {
   const [inspectedAthlete, setInspectedAthlete] = useState(null);
   const [statusBanner, setStatusBanner] = useState('');
 
-  async function fetchFromFirebase() {
+  /**
+   * Synchronizes seasons, roster, competitions, event series, and bouts from Firestore
+   * with an 8-second timeout race so 'Syncing...' never hangs indefinitely.
+   */
+  async function fetchFromFirebase(forcePull = false) {
     setLoading(true);
     setCloudStatus('syncing');
-    try {
-      await signInAnonymously(auth).catch(() => {});
-
-      const [seasonSnap, rosterSnap, compSnap, eventsSnap, boutsSnap] = await Promise.all([
-        getDocs(collection(db, SEASONS_COLLECTION)),
-        getDocs(collection(db, ROSTER_COLLECTION)),
-        getDocs(collection(db, COMP_COLLECTION)),
-        getDocs(collection(db, EVENTS_COLLECTION)),
-        getDocs(collection(db, BOUTS_COLLECTION))
+    const withTimeout = (promise, label, ms = 8000) =>
+      Promise.race([
+        promise,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+        )
       ]);
+
+    try {
+      await withTimeout(signInAnonymously(auth), 'Anonymous auth');
+
+      const [seasonSnap, rosterSnap, compSnap, eventsSnap, boutsSnap] = await withTimeout(
+        Promise.all([
+          getDocs(collection(db, SEASONS_COLLECTION)),
+          getDocs(collection(db, ROSTER_COLLECTION)),
+          getDocs(collection(db, COMP_COLLECTION)),
+          getDocs(collection(db, EVENTS_COLLECTION)),
+          getDocs(collection(db, BOUTS_COLLECTION))
+        ]),
+        'Firestore read'
+      );
 
       let loadedSeasons = seasonSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
       if (!loadedSeasons.length) {
@@ -2097,7 +2127,7 @@ export default function App() {
     } catch (err) {
       console.warn('[wwrest] Firestore sync fallback to local storage:', err?.message);
       setCloudStatus('local');
-      setCloudSourceDetail('Local storage active (Firestore offline or restricted)');
+      setCloudSourceDetail(`Local storage active (${err?.message || 'Firestore offline'})`);
     } finally {
       setLoading(false);
     }
@@ -2105,7 +2135,7 @@ export default function App() {
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => setUser(u || null));
-    fetchFromFirebase();
+    fetchFromFirebase(false);
     return () => unsub();
   }, []);
 
@@ -2202,15 +2232,15 @@ export default function App() {
     };
     const next = [...roster.filter((r) => r.id !== id), payload];
     setRoster(next);
-    localStorage.setItem(LS_KEYS.roster, JSON.stringify(next));
+    writeLocalJson(LS_KEYS.roster, next);
     try {
-      await setDoc(doc(db, ROSTER_COLLECTION, id), payload, { merge: true });
+      await safeSetDoc(ROSTER_COLLECTION, id, payload);
       setCloudStatus('synced');
-      setStatusBanner(`Saved ${payload.name} to ${ROSTER_COLLECTION}.`);
+      setStatusBanner(`Saved ${payload.name} to ${selectedSeason} roster.`);
     } catch (err) {
-      console.error('[mwrest] Roster write error:', err);
-      setCloudStatus('error');
-      setStatusBanner(`Error saving ${payload.name}: ${err?.message}`);
+      console.error('[wwrest] Roster save error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Saved locally only — Firestore error: ${err?.message || 'write failed'}`);
     }
   }
 
@@ -2263,17 +2293,23 @@ export default function App() {
     setRoster(nextRoster);
     writeLocalJson(LS_KEYS.roster, nextRoster);
 
-    await safeBatchCommit((batch, db) => {
-      for (const row of rowsToCommit) {
-        const targetId = row.linkToAthleteId || slugifyId('wrestler', row.name);
-        const updated = map.get(targetId);
-        if (updated) {
-          batch.set(doc(db, ROSTER_COLLECTION, targetId), updated, { merge: true });
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        for (const row of rowsToCommit) {
+          const targetId = row.linkToAthleteId || slugifyId('wrestler', row.name);
+          const updated = map.get(targetId);
+          if (updated) {
+            batch.set(doc(dbRef, ROSTER_COLLECTION, targetId), updated, { merge: true });
+          }
         }
-      }
-    });
-
-    setStatusBanner(`Saved ${rowsToCommit.length} roster entries into ${selectedSeason}.`);
+      });
+      setCloudStatus('synced');
+      setStatusBanner(`Saved ${rowsToCommit.length} roster entries into ${selectedSeason}.`);
+    } catch (err) {
+      console.error('[wwrest] Bulk roster commit error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Saved locally only — Firestore error: ${err?.message || 'batch failed'}`);
+    }
   }
 
   async function carryOverReturningWrestlers(selectedIds, bumpClassYear = true) {
@@ -2305,16 +2341,22 @@ export default function App() {
     setRoster(nextRoster);
     writeLocalJson(LS_KEYS.roster, nextRoster);
 
-    await safeBatchCommit((batch, db) => {
-      for (const id of selectedIds) {
-        const updated = map.get(id);
-        if (updated) {
-          batch.set(doc(db, ROSTER_COLLECTION, id), updated, { merge: true });
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        for (const id of selectedIds) {
+          const updated = map.get(id);
+          if (updated) {
+            batch.set(doc(dbRef, ROSTER_COLLECTION, id), updated, { merge: true });
+          }
         }
-      }
-    });
-
-    setStatusBanner(`Carried over ${selectedIds.length} returning wrestlers to ${selectedSeason}.`);
+      });
+      setCloudStatus('synced');
+      setStatusBanner(`Carried over ${selectedIds.length} returning wrestlers to ${selectedSeason}.`);
+    } catch (err) {
+      console.error('[wwrest] Carry-over error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Saved locally only — Firestore error: ${err?.message || 'batch failed'}`);
+    }
   }
 
   async function mergeDuplicateAthletes(primaryId, duplicateId) {
@@ -2348,19 +2390,32 @@ export default function App() {
     setRoster(nextRoster);
     writeLocalJson(LS_KEYS.roster, nextRoster);
 
-    await safeBatchCommit((batch, db) => {
-      batch.set(doc(db, ROSTER_COLLECTION, primaryId), merged, { merge: true });
-      batch.delete(doc(db, ROSTER_COLLECTION, duplicateId));
-    });
-
-    setStatusBanner(`Merged "${dup.name}" into "${primary.name}".`);
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        batch.set(doc(dbRef, ROSTER_COLLECTION, primaryId), merged, { merge: true });
+        batch.delete(doc(dbRef, ROSTER_COLLECTION, duplicateId));
+      });
+      setCloudStatus('synced');
+      setStatusBanner(`Merged "${dup.name}" into "${primary.name}".`);
+    } catch (err) {
+      console.error('[wwrest] Merge athlete error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Saved locally only — Firestore error: ${err?.message || 'merge failed'}`);
+    }
   }
 
   async function deleteRosterItem(id) {
     const next = roster.filter((r) => r.id !== id);
     setRoster(next);
     writeLocalJson(LS_KEYS.roster, next);
-    await safeDeleteDoc(ROSTER_COLLECTION, id);
+    try {
+      await safeDeleteDoc(ROSTER_COLLECTION, id);
+      setCloudStatus('synced');
+    } catch (err) {
+      console.error('[wwrest] Delete roster error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Deleted locally only — Firestore error: ${err?.message || 'delete failed'}`);
+    }
   }
 
   // --- Schedule & Canonical Event Series Mutations ---
@@ -2374,8 +2429,12 @@ export default function App() {
         const updatedSeries = { ...existing, aliases: updatedAliases };
         const nextSeriesList = [...eventSeries.filter((s) => s.id !== existing.id), updatedSeries];
         setEventSeries(nextSeriesList);
-        localStorage.setItem(LS_KEYS.events, JSON.stringify(nextSeriesList));
-        await setDoc(doc(db, EVENTS_COLLECTION, existing.id), updatedSeries, { merge: true });
+        writeLocalJson(LS_KEYS.events, nextSeriesList);
+        try {
+          await safeSetDoc(EVENTS_COLLECTION, existing.id, updatedSeries);
+        } catch (err) {
+          console.error('[wwrest] Series update error:', err);
+        }
         return updatedSeries;
       }
     }
@@ -2394,8 +2453,12 @@ export default function App() {
       String(a.title || '').localeCompare(String(b.title || ''))
     );
     setEventSeries(nextSeriesList);
-    localStorage.setItem(LS_KEYS.events, JSON.stringify(nextSeriesList));
-    await setDoc(doc(db, EVENTS_COLLECTION, id), created, { merge: true });
+    writeLocalJson(LS_KEYS.events, nextSeriesList);
+    try {
+      await safeSetDoc(EVENTS_COLLECTION, id, created);
+    } catch (err) {
+      console.error('[wwrest] Series create error:', err);
+    }
     return created;
   }
 
@@ -2428,14 +2491,15 @@ export default function App() {
       compareEventsChronological
     );
     setCompetitions(next);
-    localStorage.setItem(LS_KEYS.comps, JSON.stringify(next));
+    writeLocalJson(LS_KEYS.comps, next);
     try {
-      await setDoc(doc(db, COMP_COLLECTION, id), payload, { merge: true });
+      await safeSetDoc(COMP_COLLECTION, id, payload);
       setCloudStatus('synced');
       setStatusBanner(`Saved "${payload.name}" (Series: ${series.title}).`);
     } catch (err) {
-      console.error('[mwrest] Competition write error:', err);
-      setCloudStatus('error');
+      console.error('[wwrest] Competition save error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Saved locally only — Firestore error: ${err?.message || 'write failed'}`);
     }
   }
 
@@ -2474,22 +2538,28 @@ export default function App() {
     writeLocalJson(LS_KEYS.comps, nextComps);
     writeLocalJson(LS_KEYS.bouts, nextBouts);
 
-    await safeBatchCommit((batch, db) => {
-      reordered.forEach((item, i) => {
-        batch.set(doc(db, COMP_COLLECTION, item.id), { eventOrder: i + 1 }, { merge: true });
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        reordered.forEach((item, i) => {
+          batch.set(doc(dbRef, COMP_COLLECTION, item.id), { eventOrder: i + 1 }, { merge: true });
+        });
+        bouts.forEach((b) => {
+          if (updatedMap.has(b.competitionId)) {
+            batch.set(
+              doc(dbRef, BOUTS_COLLECTION, b.id),
+              { eventOrder: updatedMap.get(b.competitionId).eventOrder },
+              { merge: true }
+            );
+          }
+        });
       });
-      bouts.forEach((b) => {
-        if (updatedMap.has(b.competitionId)) {
-          batch.set(
-            doc(db, BOUTS_COLLECTION, b.id),
-            { eventOrder: updatedMap.get(b.competitionId).eventOrder },
-            { merge: true }
-          );
-        }
-      });
-    });
-
-    setStatusBanner(`Updated same-day event order for ${target.date || 'TBD'}.`);
+      setCloudStatus('synced');
+      setStatusBanner(`Updated same-day event order for ${target.date || 'TBD'}.`);
+    } catch (err) {
+      console.error('[wwrest] Reorder error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Updated locally only — Firestore error: ${err?.message || 'reorder failed'}`);
+    }
   }
 
   async function commitBulkScheduleRows(rowsToCommit) {
@@ -2592,12 +2662,18 @@ export default function App() {
     writeLocalJson(LS_KEYS.events, nextSeries);
     writeLocalJson(LS_KEYS.comps, nextComps);
 
-    await safeBatchCommit((batch, db) => {
-      nextSeries.forEach((s) => batch.set(doc(db, EVENTS_COLLECTION, s.id), s, { merge: true }));
-      nextComps.forEach((c) => batch.set(doc(db, COMP_COLLECTION, c.id), c, { merge: true }));
-    });
-
-    setStatusBanner(`Imported ${rowsToCommit.length} schedule events into ${selectedSeason}.`);
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        nextSeries.forEach((s) => batch.set(doc(dbRef, EVENTS_COLLECTION, s.id), s, { merge: true }));
+        nextComps.forEach((c) => batch.set(doc(dbRef, COMP_COLLECTION, c.id), c, { merge: true }));
+      });
+      setCloudStatus('synced');
+      setStatusBanner(`Imported ${rowsToCommit.length} schedule events into ${selectedSeason}.`);
+    } catch (err) {
+      console.error('[wwrest] Bulk schedule error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Imported locally only — Firestore error: ${err?.message || 'batch failed'}`);
+    }
   }
 
   async function mergeCanonicalSeries(primaryId, duplicateId) {
@@ -2630,24 +2706,37 @@ export default function App() {
     writeLocalJson(LS_KEYS.events, nextSeries);
     writeLocalJson(LS_KEYS.comps, updatedComps);
 
-    await safeBatchCommit((batch, db) => {
-      batch.set(doc(db, EVENTS_COLLECTION, primaryId), merged, { merge: true });
-      batch.delete(doc(db, EVENTS_COLLECTION, duplicateId));
-      updatedComps.forEach((c) => {
-        if (c.canonicalEventId === primaryId) {
-          batch.set(doc(db, COMP_COLLECTION, c.id), c, { merge: true });
-        }
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        batch.set(doc(dbRef, EVENTS_COLLECTION, primaryId), merged, { merge: true });
+        batch.delete(doc(dbRef, EVENTS_COLLECTION, duplicateId));
+        updatedComps.forEach((c) => {
+          if (c.canonicalEventId === primaryId) {
+            batch.set(doc(dbRef, COMP_COLLECTION, c.id), c, { merge: true });
+          }
+        });
       });
-    });
-
-    setStatusBanner(`Merged event series "${dup.title}" into "${primary.title}".`);
+      setCloudStatus('synced');
+      setStatusBanner(`Merged event series "${dup.title}" into "${primary.title}".`);
+    } catch (err) {
+      console.error('[wwrest] Merge series error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Merged locally only — Firestore error: ${err?.message || 'merge failed'}`);
+    }
   }
 
   async function deleteCompetitionItem(id) {
     const next = competitions.filter((c) => c.id !== id);
     setCompetitions(next);
     writeLocalJson(LS_KEYS.comps, next);
-    await safeDeleteDoc(COMP_COLLECTION, id);
+    try {
+      await safeDeleteDoc(COMP_COLLECTION, id);
+      setCloudStatus('synced');
+    } catch (err) {
+      console.error('[wwrest] Delete competition error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Deleted locally only — Firestore error: ${err?.message || 'delete failed'}`);
+    }
   }
 
   async function persistSeasonItem(seasonObj) {
@@ -2664,13 +2753,15 @@ export default function App() {
       (b.seasonId || '').localeCompare(a.seasonId || '')
     );
     setSeasons(next);
-    localStorage.setItem(LS_KEYS.seasons, JSON.stringify(next));
+    writeLocalJson(LS_KEYS.seasons, next);
     try {
-      await setDoc(doc(db, SEASONS_COLLECTION, id), payload, { merge: true });
+      await safeSetDoc(SEASONS_COLLECTION, id, payload);
       setCloudStatus('synced');
       setStatusBanner(`Saved season ${payload.label}.`);
     } catch (err) {
-      console.error('[mwrest] Season write error:', err);
+      console.error('[wwrest] Season save error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Saved locally only — Firestore error: ${err?.message || 'write failed'}`);
     }
   }
 
@@ -2741,17 +2832,23 @@ export default function App() {
     writeLocalJson(LS_KEYS.bouts, nextBouts);
     writeLocalJson(LS_KEYS.comps, nextComps);
 
-    await safeBatchCommit((batch, db) => {
-      priorForEvent.forEach((old) => batch.delete(doc(db, BOUTS_COLLECTION, old.id)));
-      createdBouts.forEach((docObj) =>
-        batch.set(doc(db, BOUTS_COLLECTION, docObj.id), docObj, { merge: true })
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        priorForEvent.forEach((old) => batch.delete(doc(dbRef, BOUTS_COLLECTION, old.id)));
+        createdBouts.forEach((docObj) =>
+          batch.set(doc(dbRef, BOUTS_COLLECTION, docObj.id), docObj, { merge: true })
+        );
+        batch.set(doc(dbRef, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+      });
+      setCloudStatus('synced');
+      setStatusBanner(
+        `Saved ${createdBouts.length} tournament bouts for ${competition.name}.`
       );
-      batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
-    });
-
-    setStatusBanner(
-      `Saved ${createdBouts.length} tournament bouts for ${competition.name}.`
-    );
+    } catch (err) {
+      console.error('[wwrest] Tournament bouts save error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Saved locally only — Firestore error: ${err?.message || 'batch failed'}`);
+    }
   }
 
   // --- Phase 2C: Enrich Existing Tournament Bouts with TrackWrestling Score Sheet Telemetry ---
@@ -2786,16 +2883,22 @@ export default function App() {
     writeLocalJson(LS_KEYS.bouts, nextBouts);
     writeLocalJson(LS_KEYS.comps, nextComps);
 
-    await safeBatchCommit((batch, db) => {
-      updatesById.forEach((docObj, id) =>
-        batch.set(doc(db, BOUTS_COLLECTION, id), docObj, { merge: true })
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        updatesById.forEach((docObj, id) =>
+          batch.set(doc(dbRef, BOUTS_COLLECTION, id), docObj, { merge: true })
+        );
+        batch.set(doc(dbRef, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+      });
+      setCloudStatus('synced');
+      setStatusBanner(
+        `Merged TrackWrestling scoring telemetry onto ${validPairs.length} bouts in ${competition.name}.`
       );
-      batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
-    });
-
-    setStatusBanner(
-      `Merged TrackWrestling scoring telemetry onto ${validPairs.length} bouts in ${competition.name}.`
-    );
+    } catch (err) {
+      console.error('[wwrest] Enrich telemetry error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Merged locally only — Firestore error: ${err?.message || 'batch failed'}`);
+    }
   }
 
   // --- Phase 2B: Save TrackWrestling Dual Print Score Sheet Bouts ---
@@ -2873,17 +2976,23 @@ export default function App() {
     writeLocalJson(LS_KEYS.bouts, nextBouts);
     writeLocalJson(LS_KEYS.comps, nextComps);
 
-    await safeBatchCommit((batch, db) => {
-      priorForDual.forEach((old) => batch.delete(doc(db, BOUTS_COLLECTION, old.id)));
-      createdBouts.forEach((docObj) =>
-        batch.set(doc(db, BOUTS_COLLECTION, docObj.id), docObj, { merge: true })
+    try {
+      await safeBatchCommit((batch, dbRef) => {
+        priorForDual.forEach((old) => batch.delete(doc(dbRef, BOUTS_COLLECTION, old.id)));
+        createdBouts.forEach((docObj) =>
+          batch.set(doc(dbRef, BOUTS_COLLECTION, docObj.id), docObj, { merge: true })
+        );
+        batch.set(doc(dbRef, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
+      });
+      setCloudStatus('synced');
+      setStatusBanner(
+        `Saved ${createdBouts.length} dual bouts (${teamScoreUs}-${teamScoreOpp}) for ${competition.name}.`
       );
-      batch.set(doc(db, COMP_COLLECTION, competition.id), updatedComp, { merge: true });
-    });
-
-    setStatusBanner(
-      `Saved ${createdBouts.length} dual bouts (${teamScoreUs}-${teamScoreOpp}) for ${competition.name}.`
-    );
+    } catch (err) {
+      console.error('[wwrest] Dual bouts save error:', err);
+      setCloudStatus('local');
+      setStatusBanner(`Saved locally only — Firestore error: ${err?.message || 'batch failed'}`);
+    }
   }
 
   return (
@@ -2913,10 +3022,15 @@ export default function App() {
           <div className="flex items-center gap-2">
             {/* Global Wrestler Quick Search */}
             <div className="relative hidden md:block w-52">
+              <label htmlFor="global-wrestler-search" className="sr-only">
+                Search wrestler
+              </label>
               <span className="pointer-events-none absolute left-2.5 top-2 text-purple-300/75">
                 {renderLucideIcon(Search, 'h-3.5 w-3.5')}
               </span>
               <input
+                id="global-wrestler-search"
+                name="globalWrestlerSearch"
                 type="text"
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
@@ -2955,7 +3069,7 @@ export default function App() {
             {/* Cloud / Local Sync Status Button */}
             <button
               type="button"
-              onClick={fetchFromFirebase}
+              onClick={() => fetchFromFirebase(true)}
               disabled={loading}
               title={`${cloudSourceDetail}${user?.uid ? ` • UID: ${user.uid}` : ''}`}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer transition ${
@@ -3322,10 +3436,15 @@ function FivePillarLandingPage({
       <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-6">
           <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <label
+              htmlFor="landing-season-select"
+              className="block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+            >
               Active Season View
-            </div>
+            </label>
             <select
+              id="landing-season-select"
+              name="landingSeasonSelect"
               aria-label="Select Season"
               value={selectedSeason}
               onChange={(e) => setSelectedSeason(e.target.value)}
@@ -4042,10 +4161,15 @@ function EventBoxScoresSection({
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+            <label
+              htmlFor="boxscore-season-select"
+              className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5"
+            >
               Season
             </label>
             <select
+              id="boxscore-season-select"
+              name="boxscoreSeasonSelect"
               value={selectedSeason}
               onChange={(e) => {
                 setSelectedSeason(e.target.value);
@@ -4062,10 +4186,15 @@ function EventBoxScoresSection({
           </div>
 
           <div>
-            <label className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5">
+            <label
+              htmlFor="boxscore-comp-select"
+              className="block text-[10px] font-bold uppercase text-slate-500 mb-0.5"
+            >
               Event ({seasonComps.length})
             </label>
             <select
+              id="boxscore-comp-select"
+              name="boxscoreCompSelect"
               value={activeComp?.id || ''}
               onChange={(e) => setSelectedCompId(e.target.value)}
               className="bg-slate-50 border border-slate-300 rounded-md px-3 py-1.5 text-xs sm:text-sm font-bold text-slate-900 min-w-[230px]"
@@ -4140,8 +4269,12 @@ function EventBoxScoresSection({
       {activeComp?.eventType === 'dual' && showBrandConfig && (
         <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm grid grid-cols-1 sm:grid-cols-5 gap-3 text-xs">
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Opponent Short Code</label>
+            <label htmlFor="brand-opp-code" className="block font-bold text-slate-700 mb-1">
+              Opponent Short Code
+            </label>
             <input
+              id="brand-opp-code"
+              name="brandOppCode"
               type="text"
               maxLength={6}
               value={oppCode}
@@ -4151,15 +4284,24 @@ function EventBoxScoresSection({
             />
           </div>
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Gettysburg Badge Hex</label>
+            <label htmlFor="brand-gett-hex-picker" className="block font-bold text-slate-700 mb-1">
+              Gettysburg Badge Hex
+            </label>
             <div className="flex items-center gap-2">
               <input
+                id="brand-gett-hex-picker"
+                name="brandGettHexPicker"
                 type="color"
                 value={gettHex}
                 onChange={(e) => setGettHex(e.target.value)}
                 className="h-7 w-10 border border-slate-300 rounded cursor-pointer"
               />
+              <label htmlFor="brand-gett-hex-text" className="sr-only">
+                Gettysburg Badge Hex Value
+              </label>
               <input
+                id="brand-gett-hex-text"
+                name="brandGettHexText"
                 type="text"
                 value={gettHex}
                 onChange={(e) => setGettHex(e.target.value)}
@@ -4168,15 +4310,24 @@ function EventBoxScoresSection({
             </div>
           </div>
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Opponent Badge Hex</label>
+            <label htmlFor="brand-opp-hex-picker" className="block font-bold text-slate-700 mb-1">
+              Opponent Badge Hex
+            </label>
             <div className="flex items-center gap-2">
               <input
+                id="brand-opp-hex-picker"
+                name="brandOppHexPicker"
                 type="color"
                 value={oppHex}
                 onChange={(e) => setOppHex(e.target.value)}
                 className="h-7 w-10 border border-slate-300 rounded cursor-pointer"
               />
+              <label htmlFor="brand-opp-hex-text" className="sr-only">
+                Opponent Badge Hex Value
+              </label>
               <input
+                id="brand-opp-hex-text"
+                name="brandOppHexText"
                 type="text"
                 value={oppHex}
                 onChange={(e) => setOppHex(e.target.value)}
@@ -4185,9 +4336,13 @@ function EventBoxScoresSection({
             </div>
           </div>
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Gettysburg Logo (.PNG)</label>
+            <label htmlFor="brand-gett-logo" className="block font-bold text-slate-700 mb-1">
+              Gettysburg Logo (.PNG)
+            </label>
             <div className="flex items-center gap-1.5">
               <input
+                id="brand-gett-logo"
+                name="brandGettLogo"
                 type="file"
                 accept="image/png"
                 onChange={(e) => handleLogoPngUpload(e, setGettLogo)}
@@ -4206,9 +4361,13 @@ function EventBoxScoresSection({
             </div>
           </div>
           <div>
-            <label className="block font-bold text-slate-700 mb-1">Opponent Logo (.PNG)</label>
+            <label htmlFor="brand-opp-logo" className="block font-bold text-slate-700 mb-1">
+              Opponent Logo (.PNG)
+            </label>
             <div className="flex items-center gap-1.5">
               <input
+                id="brand-opp-logo"
+                name="brandOppLogo"
                 type="file"
                 accept="image/png"
                 onChange={(e) => handleLogoPngUpload(e, setOppLogo)}
@@ -4754,12 +4913,19 @@ function EventBoxScoresSection({
               {htmlTab === 'preview' ? (
                 <div dangerouslySetInnerHTML={{ __html: sidearmHtml }} />
               ) : (
-                <textarea
-                  readOnly
-                  rows={16}
-                  value={sidearmHtml}
-                  className="w-full font-mono text-xs bg-white border border-slate-300 rounded p-3"
-                />
+                <>
+                  <label htmlFor="boxscore-html-raw" className="sr-only">
+                    Raw Sidearm HTML
+                  </label>
+                  <textarea
+                    id="boxscore-html-raw"
+                    name="boxscoreHtmlRaw"
+                    readOnly
+                    rows={16}
+                    value={sidearmHtml}
+                    className="w-full font-mono text-xs bg-white border border-slate-300 rounded p-3"
+                  />
+                </>
               )}
             </div>
 
@@ -5636,17 +5802,24 @@ function SeasonCareerCompilerSection({
             </button>
 
             {scopeMode === 'season' && (
-              <select
-                value={selectedSeason}
-                onChange={(e) => setSelectedSeason(e.target.value)}
-                className="bg-slate-50 border border-slate-300 rounded-md px-3 py-1.5 text-xs sm:text-sm font-extrabold text-purple-950"
-              >
-                {seasons.map((s) => (
-                  <option key={s.seasonId} value={s.seasonId}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+              <>
+                <label htmlFor="stats-season-select" className="sr-only">
+                  Stats Season
+                </label>
+                <select
+                  id="stats-season-select"
+                  name="statsSeasonSelect"
+                  value={selectedSeason}
+                  onChange={(e) => setSelectedSeason(e.target.value)}
+                  className="bg-slate-50 border border-slate-300 rounded-md px-3 py-1.5 text-xs sm:text-sm font-extrabold text-purple-950"
+                >
+                  {seasons.map((s) => (
+                    <option key={s.seasonId} value={s.seasonId}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
           </div>
 
@@ -5689,8 +5862,12 @@ function SeasonCareerCompilerSection({
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
             <div>
-              <span className="font-bold text-slate-500 mr-1.5">Weight:</span>
+              <label htmlFor="stats-weight-filter" className="font-bold text-slate-500 mr-1.5">
+                Weight:
+              </label>
               <select
+                id="stats-weight-filter"
+                name="statsWeightFilter"
                 value={weightFilter}
                 onChange={(e) => setWeightFilter(e.target.value)}
                 className="rounded border border-slate-300 px-2.5 py-1 font-bold text-slate-800"
@@ -5705,8 +5882,12 @@ function SeasonCareerCompilerSection({
             </div>
 
             <div>
-              <span className="font-bold text-slate-500 mr-1.5">Format:</span>
+              <label htmlFor="stats-format-filter" className="font-bold text-slate-500 mr-1.5">
+                Format:
+              </label>
               <select
+                id="stats-format-filter"
+                name="statsFormatFilter"
                 value={eventTypeFilter}
                 onChange={(e) => setEventTypeFilter(e.target.value)}
                 className="rounded border border-slate-300 px-2.5 py-1 font-bold text-slate-800"
@@ -5719,8 +5900,13 @@ function SeasonCareerCompilerSection({
               </select>
             </div>
 
-            <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+            <label
+              htmlFor="stats-include-exh"
+              className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer"
+            >
               <input
+                id="stats-include-exh"
+                name="statsIncludeExh"
                 type="checkbox"
                 checked={includeExhibitions}
                 onChange={(e) => setIncludeExhibitions(e.target.checked)}
@@ -5730,7 +5916,12 @@ function SeasonCareerCompilerSection({
           </div>
 
           <div className="relative w-52">
+            <label htmlFor="stats-search" className="sr-only">
+              Filter stats by wrestler
+            </label>
             <input
+              id="stats-search"
+              name="statsSearch"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -6162,6 +6353,17 @@ function SeasonCareerCompilerSection({
             </div>
             <div className="overflow-y-auto flex-1 border border-slate-200 rounded-lg p-4 bg-slate-50">
               <div dangerouslySetInnerHTML={{ __html: sidearmStatsHtml }} />
+              <label htmlFor="stats-html-raw" className="sr-only">
+                Raw Statistics HTML
+              </label>
+              <textarea
+                id="stats-html-raw"
+                name="statsHtmlRaw"
+                readOnly
+                rows={4}
+                value={sidearmStatsHtml}
+                className="mt-3 w-full font-mono text-[11px] bg-white border border-slate-300 rounded p-2"
+              />
             </div>
             <div className="flex justify-end gap-2">
               <button
@@ -6235,7 +6437,12 @@ function SeasonCareerCompilerSection({
             </div>
 
             <div className="flex-1 overflow-hidden flex flex-col">
+              <label htmlFor="meet-notes-tsv" className="sr-only">
+                Tab-delimited Meet Notes export
+              </label>
               <textarea
+                id="meet-notes-tsv"
+                name="meetNotesTsv"
                 readOnly
                 rows={18}
                 value={meetNotesReports[activeMeetNotesReport]?.tsv || ''}
@@ -6738,8 +6945,12 @@ function MasterDataSection({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold uppercase text-slate-500">Season:</span>
+          <label htmlFor="master-season-select" className="text-xs font-bold uppercase text-slate-500">
+            Season:
+          </label>
           <select
+            id="master-season-select"
+            name="masterSeasonSelect"
             value={selectedSeason}
             onChange={(e) => setSelectedSeason(e.target.value)}
             className="bg-slate-50 border border-slate-300 rounded-md px-3 py-1.5 text-xs sm:text-sm font-bold text-purple-950"
@@ -6808,7 +7019,12 @@ function MasterDataSection({
                   Name &rarr; Class &rarr; Wt &rarr; Ht &rarr; Hometown &rarr; High School &rarr;
                   Major &rarr; Pronunciation
                 </div>
+                <label htmlFor="roster-bulk-paste" className="sr-only">
+                  Paste Roster TSV
+                </label>
                 <textarea
+                  id="roster-bulk-paste"
+                  name="rosterBulkPaste"
                   rows={5}
                   value={bulkLines}
                   onChange={(e) => setBulkLines(e.target.value)}
@@ -6834,8 +7050,12 @@ function MasterDataSection({
                   Add / Edit Single Wrestler ({selectedSeason})
                 </h3>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name *</label>
+                  <label htmlFor="wrestler-full-name" className="block text-xs font-bold text-slate-700 mb-1">
+                    Full Name *
+                  </label>
                   <input
+                    id="wrestler-full-name"
+                    name="wrestlerFullName"
                     type="text"
                     value={name}
                     onChange={(e) => {
@@ -6872,8 +7092,12 @@ function MasterDataSection({
 
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Class</label>
+                    <label htmlFor="wrestler-class-year" className="block text-xs font-bold text-slate-700 mb-1">
+                      Class
+                    </label>
                     <select
+                      id="wrestler-class-year"
+                      name="wrestlerClassYear"
                       value={classYear}
                       onChange={(e) => setClassYear(e.target.value)}
                       className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
@@ -6886,8 +7110,12 @@ function MasterDataSection({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Weight</label>
+                    <label htmlFor="wrestler-weight" className="block text-xs font-bold text-slate-700 mb-1">
+                      Weight
+                    </label>
                     <select
+                      id="wrestler-weight"
+                      name="wrestlerWeight"
                       value={weight}
                       onChange={(e) => setWeight(e.target.value)}
                       className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-sm"
@@ -6900,8 +7128,12 @@ function MasterDataSection({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Height</label>
+                    <label htmlFor="wrestler-height" className="block text-xs font-bold text-slate-700 mb-1">
+                      Height
+                    </label>
                     <input
+                      id="wrestler-height"
+                      name="wrestlerHeight"
                       type="text"
                       value={height}
                       onChange={(e) => setHeight(e.target.value)}
@@ -6913,8 +7145,12 @@ function MasterDataSection({
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Hometown</label>
+                    <label htmlFor="wrestler-hometown" className="block text-xs font-bold text-slate-700 mb-1">
+                      Hometown
+                    </label>
                     <input
+                      id="wrestler-hometown"
+                      name="wrestlerHometown"
                       type="text"
                       value={hometown}
                       onChange={(e) => setHometown(e.target.value)}
@@ -6923,10 +7159,12 @@ function MasterDataSection({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="wrestler-high-school" className="block text-xs font-bold text-slate-700 mb-1">
                       High School
                     </label>
                     <input
+                      id="wrestler-high-school"
+                      name="wrestlerHighSchool"
                       type="text"
                       value={highSchool}
                       onChange={(e) => setHighSchool(e.target.value)}
@@ -6938,8 +7176,12 @@ function MasterDataSection({
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Major</label>
+                    <label htmlFor="wrestler-major" className="block text-xs font-bold text-slate-700 mb-1">
+                      Major
+                    </label>
                     <input
+                      id="wrestler-major"
+                      name="wrestlerMajor"
                       type="text"
                       value={major}
                       onChange={(e) => setMajor(e.target.value)}
@@ -6948,10 +7190,12 @@ function MasterDataSection({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="wrestler-pronunciation" className="block text-xs font-bold text-slate-700 mb-1">
                       Pronunciation
                     </label>
                     <input
+                      id="wrestler-pronunciation"
+                      name="wrestlerPronunciation"
                       type="text"
                       value={pronunciation}
                       onChange={(e) => setPronunciation(e.target.value)}
@@ -6962,10 +7206,12 @@ function MasterDataSection({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="wrestler-aliases" className="block text-xs font-bold text-slate-700 mb-1">
                     Extra Track/Flo Aliases (comma-separated)
                   </label>
                   <input
+                    id="wrestler-aliases"
+                    name="wrestlerAliases"
                     type="text"
                     value={aliasesInput}
                     onChange={(e) => setAliasesInput(e.target.value)}
@@ -6996,7 +7242,12 @@ function MasterDataSection({
 
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative w-44">
+                    <label htmlFor="roster-search-filter" className="sr-only">
+                      Filter roster
+                    </label>
                     <input
+                      id="roster-search-filter"
+                      name="rosterSearchFilter"
                       type="text"
                       value={rosterSearch}
                       onChange={(e) => setRosterSearch(e.target.value)}
@@ -7158,7 +7409,12 @@ function MasterDataSection({
                   Date &rarr; Event / Opponent &rarr; Type &rarr; Site &rarr; Venue &rarr; Start Wt
                   &rarr; CC &rarr; Post
                 </div>
+                <label htmlFor="schedule-bulk-paste" className="sr-only">
+                  Paste Schedule TSV
+                </label>
                 <textarea
+                  id="schedule-bulk-paste"
+                  name="scheduleBulkPaste"
                   rows={5}
                   value={bulkScheduleLines}
                   onChange={(e) => setBulkScheduleLines(e.target.value)}
@@ -7197,10 +7453,12 @@ function MasterDataSection({
                   )}
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="comp-name" className="block text-xs font-bold text-slate-700 mb-1">
                     Event / Opponent Name *
                   </label>
                   <input
+                    id="comp-name"
+                    name="compName"
                     type="text"
                     value={compName}
                     onChange={(e) => {
@@ -7222,22 +7480,29 @@ function MasterDataSection({
                         </strong>
                       </div>
                       {eventSeries.length > 0 && (
-                        <select
-                          value={overrideSeriesId}
-                          onChange={(e) => setOverrideSeriesId(e.target.value)}
-                          className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
-                        >
-                          <option value="">
-                            Auto:{' '}
-                            {singleSeriesPreview.series?.title ||
-                              singleSeriesPreview.canonicalTitle}
-                          </option>
-                          {eventSeries.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              Link to: {s.title}
+                        <>
+                          <label htmlFor="comp-series-override" className="sr-only">
+                            Link to Canonical Series
+                          </label>
+                          <select
+                            id="comp-series-override"
+                            name="compSeriesOverride"
+                            value={overrideSeriesId}
+                            onChange={(e) => setOverrideSeriesId(e.target.value)}
+                            className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px]"
+                          >
+                            <option value="">
+                              Auto:{' '}
+                              {singleSeriesPreview.series?.title ||
+                                singleSeriesPreview.canonicalTitle}
                             </option>
-                          ))}
-                        </select>
+                            {eventSeries.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                Link to: {s.title}
+                              </option>
+                            ))}
+                          </select>
+                        </>
                       )}
                     </div>
                   )}
@@ -7245,8 +7510,12 @@ function MasterDataSection({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Date</label>
+                    <label htmlFor="comp-date" className="block text-xs font-bold text-slate-700 mb-1">
+                      Date
+                    </label>
                     <input
+                      id="comp-date"
+                      name="compDate"
                       type="date"
                       value={compDate}
                       onChange={(e) => setCompDate(e.target.value)}
@@ -7254,8 +7523,12 @@ function MasterDataSection({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Type</label>
+                    <label htmlFor="comp-event-type" className="block text-xs font-bold text-slate-700 mb-1">
+                      Type
+                    </label>
                     <select
+                      id="comp-event-type"
+                      name="compEventType"
                       value={eventType}
                       onChange={(e) => setEventType(e.target.value)}
                       className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
@@ -7268,8 +7541,12 @@ function MasterDataSection({
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Site</label>
+                    <label htmlFor="comp-location-type" className="block text-xs font-bold text-slate-700 mb-1">
+                      Site
+                    </label>
                     <select
+                      id="comp-location-type"
+                      name="compLocationType"
                       value={locationType}
                       onChange={(e) => setLocationType(e.target.value)}
                       className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
@@ -7280,10 +7557,12 @@ function MasterDataSection({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                    <label htmlFor="comp-starting-weight" className="block text-xs font-bold text-slate-700 mb-1">
                       Dual Starting Wt
                     </label>
                     <select
+                      id="comp-starting-weight"
+                      name="compStartingWeight"
                       value={startingWeight}
                       onChange={(e) => setStartingWeight(e.target.value)}
                       disabled={eventType !== 'dual'}
@@ -7299,8 +7578,12 @@ function MasterDataSection({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Venue</label>
+                  <label htmlFor="comp-venue" className="block text-xs font-bold text-slate-700 mb-1">
+                    Venue
+                  </label>
                   <input
+                    id="comp-venue"
+                    name="compVenue"
                     type="text"
                     value={venue}
                     onChange={(e) => setVenue(e.target.value)}
@@ -7310,16 +7593,20 @@ function MasterDataSection({
                 </div>
 
                 <div className="flex items-center gap-5 pt-1 text-xs font-semibold text-slate-700">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <label htmlFor="comp-is-conference" className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
+                      id="comp-is-conference"
+                      name="compIsConference"
                       type="checkbox"
                       checked={isConference}
                       onChange={(e) => setIsConference(e.target.checked)}
                     />
                     Conference
                   </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <label htmlFor="comp-is-postseason" className="inline-flex items-center gap-1.5 cursor-pointer">
                     <input
+                      id="comp-is-postseason"
+                      name="compIsPostseason"
                       type="checkbox"
                       checked={isPostseason}
                       onChange={(e) => setIsPostseason(e.target.checked)}
@@ -7530,10 +7817,12 @@ function MasterDataSection({
               Add Season / Era Ruleset
             </h2>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="new-season-id" className="block text-xs font-bold text-slate-700 mb-1">
                 Season ID (e.g., 2024-25) *
               </label>
               <input
+                id="new-season-id"
+                name="newSeasonId"
                 type="text"
                 value={newSeasonId}
                 onChange={(e) => setNewSeasonId(e.target.value)}
@@ -7542,10 +7831,12 @@ function MasterDataSection({
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-700 mb-1">
+              <label htmlFor="new-season-td-points" className="block text-xs font-bold text-slate-700 mb-1">
                 Takedown Points
               </label>
               <select
+                id="new-season-td-points"
+                name="newSeasonTdPoints"
                 value={tdPoints}
                 onChange={(e) => setTdPoints(Number(e.target.value))}
                 className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
@@ -7633,7 +7924,12 @@ function MasterDataSection({
                         {row.weight} / {row.classYear || '—'}
                       </td>
                       <td className="py-2 px-2">
+                        <label htmlFor={`paste-link-${row.key}`} className="sr-only">
+                          Link athlete for {row.name}
+                        </label>
                         <select
+                          id={`paste-link-${row.key}`}
+                          name={`pasteLink_${row.key}`}
                           value={row.linkToAthleteId}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -7720,7 +8016,12 @@ function MasterDataSection({
                       <td className="py-2 px-2 text-slate-600">{row.date || 'TBD'}</td>
                       <td className="py-2 px-2 font-bold text-slate-900">{row.name}</td>
                       <td className="py-2 px-2">
+                        <label htmlFor={`sched-link-${row.key}`} className="sr-only">
+                          Link series for {row.name}
+                        </label>
                         <select
+                          id={`sched-link-${row.key}`}
+                          name={`schedLink_${row.key}`}
                           value={row.linkToSeriesId}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -7800,8 +8101,12 @@ function MasterDataSection({
 
             <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2">
-                <span className="font-bold text-slate-700">From Season:</span>
+                <label htmlFor="carry-over-source-season" className="font-bold text-slate-700">
+                  From Season:
+                </label>
                 <select
+                  id="carry-over-source-season"
+                  name="carryOverSourceSeason"
                   value={carryOverSourceSeason}
                   onChange={(e) => {
                     const nextSrc = e.target.value;
@@ -7827,8 +8132,13 @@ function MasterDataSection({
                     ))}
                 </select>
               </div>
-              <label className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer">
+              <label
+                htmlFor="carry-over-bump-class"
+                className="inline-flex items-center gap-1.5 font-semibold text-slate-700 cursor-pointer"
+              >
                 <input
+                  id="carry-over-bump-class"
+                  name="carryOverBumpClass"
                   type="checkbox"
                   checked={carryOverBumpClass}
                   onChange={(e) => setCarryOverBumpClass(e.target.checked)}
@@ -7848,10 +8158,13 @@ function MasterDataSection({
                   return (
                     <label
                       key={w.id}
+                      htmlFor={`carry-over-${w.id}`}
                       className="flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
                     >
                       <span className="inline-flex items-center gap-2">
                         <input
+                          id={`carry-over-${w.id}`}
+                          name={`carryOver_${w.id}`}
                           type="checkbox"
                           checked={checked}
                           onChange={(e) => {
@@ -7912,8 +8225,12 @@ function MasterDataSection({
             </div>
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Keep Primary Profile</label>
+                <label htmlFor="merge-primary-id" className="block font-bold text-slate-700 mb-1">
+                  Keep Primary Profile
+                </label>
                 <select
+                  id="merge-primary-id"
+                  name="mergePrimaryId"
                   value={mergePrimaryId}
                   onChange={(e) => setMergePrimaryId(e.target.value)}
                   className="w-full rounded border border-slate-300 px-2.5 py-2"
@@ -7926,10 +8243,12 @@ function MasterDataSection({
                 </select>
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label htmlFor="merge-duplicate-id" className="block font-bold text-slate-700 mb-1">
                   Merge &amp; Remove Duplicate
                 </label>
                 <select
+                  id="merge-duplicate-id"
+                  name="mergeDuplicateId"
                   value={mergeDuplicateId}
                   onChange={(e) => setMergeDuplicateId(e.target.value)}
                   className="w-full rounded border border-slate-300 px-2.5 py-2"
@@ -7981,8 +8300,12 @@ function MasterDataSection({
             </div>
             <div className="space-y-3 text-xs">
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Keep Canonical Series</label>
+                <label htmlFor="series-primary-id" className="block font-bold text-slate-700 mb-1">
+                  Keep Canonical Series
+                </label>
                 <select
+                  id="series-primary-id"
+                  name="seriesPrimaryId"
                   value={seriesPrimaryId}
                   onChange={(e) => setSeriesPrimaryId(e.target.value)}
                   className="w-full rounded border border-slate-300 px-2.5 py-2"
@@ -7995,10 +8318,12 @@ function MasterDataSection({
                 </select>
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label htmlFor="series-duplicate-id" className="block font-bold text-slate-700 mb-1">
                   Merge Variant Series Into Primary
                 </label>
                 <select
+                  id="series-duplicate-id"
+                  name="seriesDuplicateId"
                   value={seriesDuplicateId}
                   onChange={(e) => setSeriesDuplicateId(e.target.value)}
                   className="w-full rounded border border-slate-300 px-2.5 py-2"
@@ -8373,8 +8698,12 @@ function MatchIngestionSection({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-xs font-bold uppercase text-slate-500">Season:</span>
+          <label htmlFor="ingest-season-select" className="text-xs font-bold uppercase text-slate-500">
+            Season:
+          </label>
           <select
+            id="ingest-season-select"
+            name="ingestSeasonSelect"
             value={selectedSeason}
             onChange={(e) => setSelectedSeason(e.target.value)}
             className="bg-slate-50 border border-slate-300 rounded-md px-3 py-1.5 text-xs sm:text-sm font-bold text-purple-950"
@@ -8418,10 +8747,12 @@ function MatchIngestionSection({
               </h2>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="ingest-dual-select" className="block text-xs font-bold text-slate-700 mb-1">
                   Target Dual Meet ({selectedSeason})
                 </label>
                 <select
+                  id="ingest-dual-select"
+                  name="ingestDualSelect"
                   value={activeDual?.id || ''}
                   onChange={(e) => setSelectedDualId(e.target.value)}
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900"
@@ -8439,10 +8770,12 @@ function MatchIngestionSection({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="ingest-gettysburg-side" className="block text-xs font-bold text-slate-700 mb-1">
                   Gettysburg Column Position
                 </label>
                 <select
+                  id="ingest-gettysburg-side"
+                  name="ingestGettysburgSide"
                   value={gettysburgSide}
                   onChange={(e) => setGettysburgSide(e.target.value)}
                   className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold"
@@ -8454,10 +8787,12 @@ function MatchIngestionSection({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="ingest-dual-raw" className="block text-xs font-bold text-slate-700 mb-1">
                   Paste Print Score Sheet or Box Score Lines
                 </label>
                 <textarea
+                  id="ingest-dual-raw"
+                  name="ingestDualRaw"
                   rows={10}
                   value={dualRawText}
                   onChange={(e) => setDualRawText(e.target.value)}
@@ -8481,10 +8816,12 @@ function MatchIngestionSection({
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                      <label htmlFor="ingest-ded-us" className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                         GC Deducted Pts
                       </label>
                       <input
+                        id="ingest-ded-us"
+                        name="ingestDedUs"
                         type="number"
                         min={0}
                         max={10}
@@ -8494,10 +8831,12 @@ function MatchIngestionSection({
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                      <label htmlFor="ingest-ded-opp" className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                         {parsedDualPreview.opponentCode || 'OPP'} Deducted Pts
                       </label>
                       <input
+                        id="ingest-ded-opp"
+                        name="ingestDedOpp"
                         type="number"
                         min={0}
                         max={10}
@@ -8509,10 +8848,12 @@ function MatchIngestionSection({
                   </div>
                   {(manualDedUs > 0 || manualDedOpp > 0) && (
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
+                      <label htmlFor="ingest-ded-note" className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                         Deduction Reason
                       </label>
                       <input
+                        id="ingest-ded-note"
+                        name="ingestDedNote"
                         type="text"
                         value={manualDedNote}
                         onChange={(e) => setManualDedNote(e.target.value)}
@@ -8534,10 +8875,12 @@ function MatchIngestionSection({
                     {tiebreakerEvaluation.summaryText} (+1 team point)
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-purple-900 mb-0.5">
+                    <label htmlFor="ingest-tb-override" className="block text-[11px] font-semibold text-purple-900 mb-0.5">
                       Tiebreaker Winner Override
                     </label>
                     <select
+                      id="ingest-tb-override"
+                      name="ingestTbOverride"
                       value={manualTbOverride}
                       onChange={(e) => setManualTbOverride(e.target.value)}
                       className="w-full rounded border border-purple-300 bg-white px-2 py-1 text-xs font-bold"
@@ -8758,10 +9101,12 @@ function MatchIngestionSection({
               </h2>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="ingest-tourney-select" className="block text-xs font-bold text-slate-700 mb-1">
                   Target Tournament ({selectedSeason})
                 </label>
                 <select
+                  id="ingest-tourney-select"
+                  name="ingestTourneySelect"
                   value={activeComp?.id || ''}
                   onChange={(e) => setSelectedCompId(e.target.value)}
                   className="w-full rounded-md border border-slate-300 px-3 py-2 text-xs font-bold text-slate-900"
@@ -8777,10 +9122,12 @@ function MatchIngestionSection({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="ingest-tourney-finish" className="block text-xs font-bold text-slate-700 mb-1">
                     Team Finish (Optional)
                   </label>
                   <input
+                    id="ingest-tourney-finish"
+                    name="ingestTourneyFinish"
                     type="text"
                     value={tourneyFinish}
                     onChange={(e) => setTourneyFinish(e.target.value)}
@@ -8789,10 +9136,12 @@ function MatchIngestionSection({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label htmlFor="ingest-tourney-pts" className="block text-xs font-bold text-slate-700 mb-1">
                     Team Pts (Optional)
                   </label>
                   <input
+                    id="ingest-tourney-pts"
+                    name="ingestTourneyPts"
                     type="number"
                     step="0.5"
                     value={tourneyTeamPts}
@@ -8804,10 +9153,12 @@ function MatchIngestionSection({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="ingest-csv-file" className="block text-xs font-bold text-slate-700 mb-1">
                   Upload FloWrestling CSV File
                 </label>
                 <input
+                  id="ingest-csv-file"
+                  name="ingestCsvFile"
                   type="file"
                   accept=".csv,text/csv"
                   onChange={handleCsvFileUpload}
@@ -8821,11 +9172,13 @@ function MatchIngestionSection({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="ingest-target-school" className="block text-xs font-bold text-slate-700 mb-1">
                   Team School Filter in CSV
                 </label>
                 {parsedPreview?.schools?.length > 0 ? (
                   <select
+                    id="ingest-target-school"
+                    name="ingestTargetSchool"
                     value={targetSchool}
                     onChange={(e) => setTargetSchool(e.target.value)}
                     className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold"
@@ -8841,6 +9194,8 @@ function MatchIngestionSection({
                   </select>
                 ) : (
                   <input
+                    id="ingest-target-school"
+                    name="ingestTargetSchool"
                     type="text"
                     value={targetSchool}
                     onChange={(e) => setTargetSchool(e.target.value)}
@@ -8850,10 +9205,12 @@ function MatchIngestionSection({
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label htmlFor="ingest-csv-raw" className="block text-xs font-bold text-slate-700 mb-1">
                   Paste Flo CSV or TrackWrestling Team Results
                 </label>
                 <textarea
+                  id="ingest-csv-raw"
+                  name="ingestCsvRaw"
                   rows={5}
                   value={csvRawText}
                   onChange={(e) => setCsvRawText(e.target.value)}
@@ -8900,7 +9257,12 @@ function MatchIngestionSection({
                 {savedEventBouts.length} saved).
               </p>
 
+              <label htmlFor="ingest-track-tourney-raw" className="sr-only">
+                Paste TrackWrestling Tournament Print Score Sheet
+              </label>
               <textarea
+                id="ingest-track-tourney-raw"
+                name="ingestTrackTourneyRaw"
                 rows={5}
                 value={trackTourneyRawText}
                 onChange={(e) => {
@@ -8965,7 +9327,12 @@ function MatchIngestionSection({
                                   NF:{entry.nf})
                                 </span>
                               </div>
+                              <label htmlFor={`unmatched-pair-${entry.entryIndex}`} className="sr-only">
+                                Link unmatched bout for {entry.wrestlerName}
+                              </label>
                               <select
+                                id={`unmatched-pair-${entry.entryIndex}`}
+                                name={`unmatchedPair_${entry.entryIndex}`}
                                 value={manualPairOverrides[entry.entryIndex] || ''}
                                 onChange={(e) =>
                                   setManualPairOverrides((prev) => ({
@@ -9622,8 +9989,12 @@ function RecordBookSection({
         {recordTab !== 'history' && (
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-xs">
             <div>
-              <span className="font-bold text-slate-500 mr-1.5">Category:</span>
+              <label htmlFor="records-category" className="font-bold text-slate-500 mr-1.5">
+                Category:
+              </label>
               <select
+                id="records-category"
+                name="recordsCategory"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 className="rounded border border-slate-300 px-2.5 py-1 font-bold text-purple-950"
@@ -9637,8 +10008,12 @@ function RecordBookSection({
             </div>
 
             <div>
-              <span className="font-bold text-slate-500 mr-1.5">Weight:</span>
+              <label htmlFor="records-weight" className="font-bold text-slate-500 mr-1.5">
+                Weight:
+              </label>
               <select
+                id="records-weight"
+                name="recordsWeight"
                 value={weightFilter}
                 onChange={(e) => setWeightFilter(e.target.value)}
                 className="rounded border border-slate-300 px-2.5 py-1 font-bold text-slate-800"
@@ -9653,8 +10028,12 @@ function RecordBookSection({
             </div>
 
             <div>
-              <span className="font-bold text-slate-500 mr-1.5">Format:</span>
+              <label htmlFor="records-format" className="font-bold text-slate-500 mr-1.5">
+                Format:
+              </label>
               <select
+                id="records-format"
+                name="recordsFormat"
                 value={eventTypeFilter}
                 onChange={(e) => setEventTypeFilter(e.target.value)}
                 className="rounded border border-slate-300 px-2.5 py-1 font-bold text-slate-800"
@@ -9668,8 +10047,12 @@ function RecordBookSection({
             </div>
 
             <div>
-              <span className="font-bold text-slate-500 mr-1.5">Scoring Era:</span>
+              <label htmlFor="records-era" className="font-bold text-slate-500 mr-1.5">
+                Scoring Era:
+              </label>
               <select
+                id="records-era"
+                name="recordsEra"
                 value={eraFilter}
                 onChange={(e) => setEraFilter(e.target.value)}
                 className="rounded border border-slate-300 px-2.5 py-1 font-bold text-slate-800"
@@ -9682,8 +10065,12 @@ function RecordBookSection({
 
             {category === 'winPct' && (
               <div className="flex items-center gap-1.5">
-                <span className="font-bold text-slate-500">Min Bouts:</span>
+                <label htmlFor="records-min-bouts" className="font-bold text-slate-500">
+                  Min Bouts:
+                </label>
                 <input
+                  id="records-min-bouts"
+                  name="recordsMinBouts"
                   type="number"
                   min={1}
                   max={200}
@@ -9844,7 +10231,12 @@ function RecordBookSection({
             <h3 className="text-xs font-bold uppercase tracking-wider text-purple-900">
               Select Wrestler ({athletesWithBouts.length})
             </h3>
+            <label htmlFor="records-history-search" className="sr-only">
+              Filter athlete or weight
+            </label>
             <input
+              id="records-history-search"
+              name="recordsHistorySearch"
               type="text"
               value={historySearch}
               onChange={(e) => setHistorySearch(e.target.value)}
@@ -9986,6 +10378,17 @@ function RecordBookSection({
             </div>
             <div className="overflow-y-auto flex-1 border border-slate-200 rounded-lg p-4 bg-slate-50">
               <div dangerouslySetInnerHTML={{ __html: leaderboardHtml }} />
+              <label htmlFor="records-html-raw" className="sr-only">
+                Raw Record Book HTML
+              </label>
+              <textarea
+                id="records-html-raw"
+                name="recordsHtmlRaw"
+                readOnly
+                rows={4}
+                value={leaderboardHtml}
+                className="mt-3 w-full font-mono text-[11px] bg-white border border-slate-300 rounded p-2"
+              />
             </div>
             <div className="flex justify-end gap-2">
               <button
