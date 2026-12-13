@@ -505,6 +505,7 @@ function getRoundSortOrder(roundName) {
   if (r === 'round 2' || r === 'rd 2') return 22;
   if (r.includes('quarter') && !r.includes('cons')) return 40;
   if (r.includes('quarter') && r.includes('cons')) return 44;
+  if (r.includes('cons. round 2') || r.includes('cons. rd 2')) return 46;
   if (r.includes('semi') && !r.includes('cons')) return 50;
   if (r.includes('cons. semi') || r.includes('consolation semi')) return 64;
 
