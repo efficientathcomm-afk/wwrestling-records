@@ -2895,7 +2895,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             {/* Global Wrestler Quick Search */}
             <div className="relative hidden md:block w-52">
-              <span className="pointer-events-none absolute left-2.5 top-2 text-purple-300/75">
+              <span className="pointer-events-none absolute left-2.5 top-2 text-red-300/70">
                 {renderLucideIcon(Search, 'h-3.5 w-3.5')}
               </span>
               <input
@@ -2903,7 +2903,7 @@ export default function App() {
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
                 placeholder="Search wrestler..."
-                className="w-full rounded-lg border border-purple-800 bg-purple-900/70 py-1.5 pl-8 pr-3 text-xs text-white placeholder-purple-300/75 focus:border-fuchsia-300 focus:bg-purple-900 focus:outline-none"
+                className="w-full rounded-lg border border-red-800 bg-red-900/70 py-1.5 pl-8 pr-3 text-xs text-white placeholder-red-300/70 focus:border-amber-400 focus:bg-red-900 focus:outline-none"
               />
               {globalSearchResults.length > 0 && (
                 <div className="absolute right-0 z-40 mt-1 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-xl">
@@ -2915,10 +2915,10 @@ export default function App() {
                         setInspectedAthlete(a);
                         setGlobalSearch('');
                       }}
-                      className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-none hover:bg-purple-50"
+                      className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-none hover:bg-red-50"
                     >
                       <div>
-                        <div className="font-bold text-purple-950">{a.name}</div>
+                        <div className="font-bold text-red-950">{a.name}</div>
                         {a.pronunciation && (
                           <div className="text-[10px] italic text-slate-500">
                             ({a.pronunciation})
