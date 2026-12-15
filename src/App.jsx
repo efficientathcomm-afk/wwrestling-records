@@ -5747,30 +5747,25 @@ function SeasonCareerCompilerSection({
           const sw = sRec.byWeight[wt];
           const cw = cRec.byWeight[wt];
           return [
-            `${wt} lbs`,
+            `${wt}`,
             sw ? formatRecPct(sw.w, sw.l) : '—',
             cw ? formatRecPct(cw.w, cw.l) : '—'
           ].join('\t');
         }),
         [
-          'Overall Record',
+          'Overall',
           formatRecPct(sRec.wins, sRec.losses),
           formatRecPct(cRec.wins, cRec.losses)
         ].join('\t'),
         [
-          'Tournament',
+          'Tourn',
           formatRecPct(sRec.tourneyW, sRec.tourneyL),
           formatRecPct(cRec.tourneyW, cRec.tourneyL)
         ].join('\t'),
         [
-          'Duals',
+          'Dual',
           formatRecPct(sRec.dualW, sRec.dualL),
           formatRecPct(cRec.dualW, cRec.dualL)
-        ].join('\t'),
-        [
-          'Conference',
-          formatRecPct(sRec.confW, sRec.confL),
-          formatRecPct(cRec.confW, cRec.confL)
         ].join('\t')
       ];
       return rows.join('\n');
