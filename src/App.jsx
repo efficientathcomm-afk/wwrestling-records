@@ -3709,7 +3709,7 @@ function buildEnhancedTournamentSidearmHtml(comp, eventBouts) {
 
       return `<table style="width:100%;border-collapse:collapse;margin-bottom:16px;font-family:Arial,sans-serif;font-size:13px;border:1px solid #cbd5e1;">
   <thead>
-    <tr style="background:#043371;color:#ffffff;">
+    <tr style="background:#3b0764;color:#ffffff;">
       <th colspan="4" style="padding:9px 12px;text-align:left;font-size:14px;font-weight:800;letter-spacing:0.02em;">${escapeHtml(
         wt
       )} lbs</th>
@@ -5733,7 +5733,11 @@ function SeasonCareerCompilerSection({
 
     const breakdownSorted = seasonProfiles
       .slice()
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) => {
+        const aLast = rosterLookup.get(a.athleteId)?.lastName || splitFirstLastName(a.name).lastName || a.name;
+        const bLast = rosterLookup.get(b.athleteId)?.lastName || splitFirstLastName(b.name).lastName || b.name;
+        return aLast.localeCompare(bLast) || a.name.localeCompare(b.name);
+      });
     const breakdownBlocks = breakdownSorted.map((sRec) => {
       const cRec = careerAthMap.get(sRec.athleteId) || sRec;
       const rows = [
