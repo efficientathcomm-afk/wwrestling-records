@@ -961,10 +961,10 @@ function parseTrackWrestlingTournamentSummary(rawText, { targetSchool = 'Gettysb
         loserScore: null,
         durationSec: null,
         isExhibition: false,
-        td: 0,
-        rv: 0,
-        esc: 0,
-        nf: 0
+        pts1: 0,
+        pts2: 0,
+        pts4: 0,
+        pts5: 0
       });
       continue;
     }
@@ -2082,6 +2082,7 @@ export default function App() {
   const [selectedSeason, setSelectedSeason] = useState(DEFAULT_SEASON);
   const [globalSearch, setGlobalSearch] = useState('');
   const [inspectedAthlete, setInspectedAthlete] = useState(null);
+  const [recordJumpRequest, setRecordJumpRequest] = useState(null);
   const [statusBanner, setStatusBanner] = useState('');
 
   /**
@@ -3047,7 +3048,7 @@ export default function App() {
                 Gettysburg Women&apos;s Wrestling Command Center
               </h1>
               <p className="text-[11px] text-purple-200/80 hidden sm:block">
-                Program History and Records &bull; Women&apos;s Dual &amp; Tournament SID Analytics
+                Program History and Records
               </p>
             </div>
           </div>
@@ -3077,7 +3078,8 @@ export default function App() {
                       key={a.id}
                       type="button"
                       onClick={() => {
-                        setInspectedAthlete(a);
+                        setRecordJumpRequest({ athleteId: a.id, nonce: Date.now() });
+                        setActivePillar('records');
                         setGlobalSearch('');
                       }}
                       className="flex w-full items-center justify-between border-b border-slate-100 px-3 py-2 text-left text-xs last:border-none hover:bg-purple-50"
@@ -3361,6 +3363,8 @@ export default function App() {
             allCompetitions={competitions}
             allBouts={bouts}
             onNotify={setStatusBanner}
+            initialJumpRequest={recordJumpRequest}
+            onClearJumpRequest={() => setRecordJumpRequest(null)}
           />
         )}
       </main>
@@ -3434,7 +3438,7 @@ function FivePillarLandingPage({
       title: 'Event Box Scores & Recaps',
       subtitle: 'Enhanced Dual & Tournament Sidearm HTML Box Scores',
       description:
-        'Generate enhanced women’s dual box scores with expandable Period 1–3 scoring logs and summary tables for gettysburgsports.com.',
+        'Generate enhanced women’s dual box scores with expandable Period 1–2 scoring logs and summary tables for gettysburgsports.com.',
       icon: ClipboardList,
       metric: `${dualStats.totalDuals} Duals • ${tourneys.length} Tourneys`,
       actionLabel: 'Open Event Box Scores'
@@ -5747,25 +5751,30 @@ function SeasonCareerCompilerSection({
           const sw = sRec.byWeight[wt];
           const cw = cRec.byWeight[wt];
           return [
-            `${wt}`,
+            `${wt} lbs`,
             sw ? formatRecPct(sw.w, sw.l) : '—',
             cw ? formatRecPct(cw.w, cw.l) : '—'
           ].join('\t');
         }),
         [
-          'Overall',
+          'Overall Record',
           formatRecPct(sRec.wins, sRec.losses),
           formatRecPct(cRec.wins, cRec.losses)
         ].join('\t'),
         [
-          'Tourn',
+          'Tournament',
           formatRecPct(sRec.tourneyW, sRec.tourneyL),
           formatRecPct(cRec.tourneyW, cRec.tourneyL)
         ].join('\t'),
         [
-          'Dual',
+          'Duals',
           formatRecPct(sRec.dualW, sRec.dualL),
           formatRecPct(cRec.dualW, cRec.dualL)
+        ].join('\t'),
+        [
+          'Conference',
+          formatRecPct(sRec.confW, sRec.confL),
+          formatRecPct(cRec.confW, cRec.confL)
         ].join('\t')
       ];
       return rows.join('\n');
@@ -9625,7 +9634,9 @@ function RecordBookSection({
   allRoster,
   allCompetitions,
   allBouts,
-  onNotify
+  onNotify,
+  initialJumpRequest,
+  onClearJumpRequest
 }) {
   const [recordTab, setRecordTab] = useState('career');
   const [category, setCategory] = useState('wins');
@@ -9636,6 +9647,15 @@ function RecordBookSection({
   const [selectedAthleteId, setSelectedAthleteId] = useState('');
   const [historySearch, setHistorySearch] = useState('');
   const [showHtmlModal, setShowHtmlModal] = useState(false);
+
+  useEffect(() => {
+    if (initialJumpRequest?.athleteId) {
+      setRecordTab('history');
+      setSelectedAthleteId(initialJumpRequest.athleteId);
+      setHistorySearch('');
+      onClearJumpRequest?.();
+    }
+  }, [initialJumpRequest, onClearJumpRequest]);
 
   const seasonTdMap = useMemo(() => {
     const m = new Map();
@@ -9712,9 +9732,10 @@ function RecordBookSection({
           losses: 0,
           falls: 0,
           tf: 0,
-          md: 0,
-          td: 0,
-          nf: 0
+          pts1: 0,
+          pts2: 0,
+          pts4: 0,
+          pts5: 0
         });
       }
       const g = groups.get(key);
@@ -9789,7 +9810,7 @@ function RecordBookSection({
           const m = String(b.method || '').toUpperCase();
           return (
             b.result === 'W' &&
-            (m === 'FALL' || m === 'F' || m === 'PIN') &&
+            (m === 'FALL' || m === 'F' || m === 'PIN' || m === 'VFA') &&
             b.durationSec != null &&
             Number(b.durationSec) > 0
           );
